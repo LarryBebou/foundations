@@ -121,6 +121,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Fixed
 
+- `hmp-banking` bounds a credit by the amount it adds. The guard compared the account's balance with the
+  safe integer limit minus that same balance, so it ignored the amount: an account holding more than half
+  the limit could receive nothing, and one holding less could be credited past it. A compensated transfer
+  returning funds to its source used the same guard and now uses the same bound.
 - `hmp-core` bounds a malformed Epic Games account ID to 64 characters and escapes control characters
   before logging it, so a client value cannot inject extra lines into the server log.
 - `hmp-ui` progress dialogs style their remaining time. The rule targeted `#progress-time` while the element
