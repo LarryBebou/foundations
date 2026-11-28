@@ -89,6 +89,7 @@ function setup(overrides: Partial<AdminConfig> = {}) {
     const spellMutations: unknown[][] = [];
     const transmogMutations: unknown[][] = [];
     const environmentMutations: unknown[][] = [];
+    const audioMutations: string[] = [];
     const personalSpells = new Map<number, Set<string>>();
     const characterTransmogs = new Map<number, string>();
     const kicked = new Map<number, string>();
@@ -196,6 +197,7 @@ function setup(overrides: Partial<AdminConfig> = {}) {
             { group: "admin", minimumGrade: 3, capabilities: ["admin.ban", "admin.reconcile"] },
         ],
         protectedGroups: [],
+        silenceAtStart: false,
         ...overrides,
     };
     const permissions = createPermissions({ core: core as never, config });
@@ -286,10 +288,11 @@ function setup(overrides: Partial<AdminConfig> = {}) {
         jobs: { employment: { async hire(...args: unknown[]) { jobMutations.push(["hire", ...args]); return {}; }, async fire(...args: unknown[]) { jobMutations.push(["fire", ...args]); return {}; }, async setGrade(...args: unknown[]) { jobMutations.push(["grade", ...args]); return {}; } } } as never,
         spells: spells as never,
         world: world as never,
+        audio: { stopAllSounds() { audioMutations.push("stopAllSounds"); } },
         config, logger: { debug: () => true, info: () => true, warn: () => true, error: () => true }, migrations: [],
         listPlayers: () => players, getPlayer: (id) => players.find((entry) => entry.id === id) || null,
     });
-    return { service, permissions, config, connect, verifiedAdmin, assertedAdmin, verifiedTarget, assertedTarget, audit, warnings, bans, kicked, holds, emitted, visibility, groupRows, inventoryMutations, groupMutations, jobMutations, bankMutations, spellMutations, transmogMutations, environmentMutations };
+    return { service, permissions, config, connect, verifiedAdmin, assertedAdmin, verifiedTarget, assertedTarget, audit, warnings, bans, kicked, holds, emitted, visibility, groupRows, inventoryMutations, groupMutations, jobMutations, bankMutations, spellMutations, transmogMutations, environmentMutations, audioMutations };
 }
 
 test("requires verified staff identity but supports session-only closed-test bootstrap", async () => {
@@ -324,6 +327,94 @@ test("changes and resets the global environment with validation and audit", asyn
         "environment.weather", "environment.time", "environment.date", "environment.season", "environment.time-scale", "environment.reset",
     ]);
     assert.ok(state.audit.every((entry) => entry.status === "completed"));
+});
+
+test("stops sounds for the players in the admin's room or on the whole server", async () => {
+    const state = setup();
+    const silenced = () => [1, 2, 3, 4].filter((id) => (state.emitted.get(id) || []).some((entry) => entry.event === "hmp-admin:silence"));
+    const elsewhere = state.assertedTarget.location!()!;
+    state.assertedTarget.location = () => ({ ...elsewhere, regionId: "GreatHall" });
+    (state.assertedAdmin as { virtualWorld: number }).virtualWorld = 5;
+
+    assert.deepStrictEqual(await state.service.actions.environment.silence(state.verifiedAdmin, "room", "quiet ceremony"), { scope: "room", region: "LibraryAnnex", players: 2 });
+    assert.deepStrictEqual(silenced(), [1, 3]);
+    assert.deepStrictEqual(state.audioMutations, []);
+
+    assert.deepStrictEqual(await state.service.actions.environment.silence(state.verifiedAdmin, "server"), { scope: "server", region: null, players: 4 });
+    assert.deepStrictEqual(state.audioMutations, ["stopAllSounds"]);
+    assert.deepStrictEqual(silenced(), [1, 3]);
+
+    assert.deepStrictEqual(state.audit.map((entry) => entry.action), ["environment.silence", "environment.silence"]);
+    assert.ok(state.audit.every((entry) => entry.status === "completed"));
+});
+
+test("refuses to stop sounds without the environment capability or a known room", async () => {
+    const state = setup();
+    await assert.rejects(state.service.actions.environment.silence(state.verifiedTarget, "server"));
+    await assert.rejects(state.service.actions.environment.silence(state.verifiedTarget, "room"));
+    await assert.rejects(state.service.actions.environment.silence(state.verifiedAdmin, "hall" as never), /scope must be room or server/);
+    const here = state.verifiedAdmin.location!()!;
+    state.verifiedAdmin.location = () => ({ ...here, regionId: "" });
+    await assert.rejects(state.service.actions.environment.silence(state.verifiedAdmin, "room"), /has not reported which room/);
+    assert.deepStrictEqual(state.audioMutations, []);
+    assert.ok([1, 2, 3, 4].every((id) => !(state.emitted.get(id) || []).some((entry) => entry.event === "hmp-admin:silence")));
+    assert.deepStrictEqual(state.audit, []);
+});
+
+test("keeps the whole server silent for players who join or reconnect until it is turned off", async () => {
+    const state = setup();
+    const modes = (id: number) => (state.emitted.get(id) || []).filter((entry) => entry.event === "hmp-admin:silence-mode").map((entry) => JSON.parse(String(entry.payload)).enabled);
+    assert.strictEqual(await state.service.actions.environment.silenced(state.verifiedAdmin), false);
+    assert.strictEqual(await state.service.actions.environment.silenceMode(state.verifiedAdmin, true, "ceremony"), true);
+    assert.deepStrictEqual([1, 2, 3, 4].map(modes), [[true], [true], [true], [true]]);
+    assert.strictEqual(await state.service.actions.environment.silenced(state.verifiedAdmin), true);
+    assert.strictEqual(state.service.status().silenceMode, true);
+
+    const late = state.connect(5, "Luna", 50);
+    const lateSession = { player: late, playerId: 5, account: { id: 50 }, principal: { provider: "test", subject: "subject-50", trust: "verified" }, character: null } as never;
+    assert.deepStrictEqual(modes(5), []);
+    assert.strictEqual(await state.service.onSessionReady(lateSession), false);
+    assert.deepStrictEqual(modes(5), [true]);
+
+    const travels: unknown[][] = [];
+    const inOverland = state.verifiedTarget.location!()!;
+    state.verifiedTarget.location = () => ({ ...inOverland, areaId: "Overland", yaw: 90 });
+    state.verifiedTarget.travelToMap = (map, options) => { travels.push([map, options]); return 7; };
+    state.assertedTarget.travelToMap = (map, options) => { travels.push(["wrong player", map, options]); return 8; };
+    assert.deepStrictEqual(travels, [], "turning silence mode on reloads nobody");
+
+    assert.strictEqual(await state.service.actions.environment.silenceMode(state.verifiedAdmin, false), false);
+    assert.deepStrictEqual(modes(5), [true, false]);
+    assert.deepStrictEqual(modes(3), [true, false]);
+    assert.deepStrictEqual(travels, [], "turning it off shows nobody a loading screen");
+
+    assert.strictEqual(await state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "after the ceremony"), 1);
+    assert.deepStrictEqual(travels, [["/Game/Levels/Overland/Overland", { position: { x: 300, y: 600, z: 300 }, yaw: 90 }]], "a restore reloads each Overland player's area where they stand, so the game starts its ambience again");
+    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedTarget));
+    assert.strictEqual(travels.length, 1);
+    assert.strictEqual(await state.service.onSessionReady(lateSession), false);
+    assert.deepStrictEqual(modes(5), [true, false]);
+
+    await assert.rejects(state.service.actions.environment.silenceMode(state.verifiedTarget, true));
+    await assert.rejects(state.service.actions.environment.silenceMode(state.verifiedAdmin, "on" as never), /enabled must be a boolean/);
+    assert.strictEqual(state.service.status().silenceMode, false);
+    assert.deepStrictEqual(state.audit.map((entry) => entry.action), ["environment.silence-mode.enable", "environment.silence-mode.disable", "environment.ambience-restore"]);
+});
+
+test("starts in silence mode when silenceAtStart is set, from the file or the environment", async () => {
+    const Hmp = { config: { load: (_path: string, options: { defaults: unknown }) => structuredClone(options.defaults), env: { boolean: (value: unknown, fallback: boolean) => value === "true" ? true : value === "false" ? false : fallback } } };
+    assert.strictEqual(loadConfig(Hmp as never, { env: {} }).silenceAtStart, false);
+    assert.strictEqual(loadConfig({ config: { ...Hmp.config, load: () => ({ roleRules: [], silenceAtStart: true }) } } as never, { env: {} }).silenceAtStart, true);
+    assert.strictEqual(loadConfig(Hmp as never, { env: { HMP_ADMIN_SILENCE_AT_START: "true" } }).silenceAtStart, true);
+    assert.strictEqual(loadConfig({ config: { ...Hmp.config, load: () => ({ roleRules: [], silenceAtStart: true }) } } as never, { env: { HMP_ADMIN_SILENCE_AT_START: "false" } }).silenceAtStart, false);
+
+    const state = setup({ silenceAtStart: true });
+    assert.strictEqual(state.service.status().silenceMode, true);
+    assert.strictEqual(await state.service.actions.environment.silenced(state.verifiedAdmin), true);
+    const joined = state.connect(6, "Neville", 60);
+    assert.strictEqual(await state.service.onSessionReady({ player: joined, playerId: 6, account: { id: 60 }, principal: { provider: "test", subject: "subject-60", trust: "verified" }, character: null } as never), false);
+    assert.deepStrictEqual((state.emitted.get(6) || []).filter((entry) => entry.event === "hmp-admin:silence-mode").map((entry) => JSON.parse(String(entry.payload)).enabled), [true]);
+    assert.deepStrictEqual(state.audit, []);
 });
 
 test("loads no-clip slow movement and local hiding with safe defaults", () => {

@@ -131,6 +131,32 @@ assert.deepStrictEqual(input, ["stop", "restore", "stop", "restore"], "stopping 
 assert.deepStrictEqual(fallResets, [{ collision: false }, { collision: false }, { collision: false }], "every way out of no-clip resets the fall before collision returns");
 assert.strictEqual(collision, true);
 
+let stopAlls = 0;
+global.Audio = { stopAll: () => { stopAlls++; return true; } };
+const silenceMode = (enabled) => clientHandlers.get("hmp-admin:silence-mode")(JSON.stringify({ enabled }));
+const enterRegion = (region) => clientHandlers.get("playerRegionChanged")(region);
+assert.ok(clientHandlers.has("hmp-admin:silence"));
+assert.ok(clientHandlers.has("hmp-admin:silence-mode"));
+assert.ok(clientHandlers.has("playerRegionChanged"));
+const timersBefore = intervals.length;
+clientHandlers.get("hmp-admin:silence")("{}");
+assert.strictEqual(stopAlls, 1);
+enterRegion("HOG_GreatHall");
+assert.strictEqual(stopAlls, 1, "a one-off stop leaves later rooms alone");
+silenceMode(true);
+silenceMode(true);
+assert.strictEqual(stopAlls, 2, "silence mode stops the sounds once when it starts");
+enterRegion("HOG_GreatHall");
+assert.strictEqual(stopAlls, 3, "each room the player enters is silenced as its ambience starts");
+assert.strictEqual(intervals.length, timersBefore, "silence mode never stops sounds on a timer, so the player's own sounds keep playing");
+silenceMode(false);
+enterRegion("HOG_Courtyard");
+assert.strictEqual(stopAlls, 3, "turning silence mode off lets the game's ambience play again");
+silenceMode(true);
+clientHandlers.get("resourceStop")("hmp-admin");
+enterRegion("HOG_GreatHall");
+assert.strictEqual(stopAlls, 4, "stopping the resource ends silence mode");
+
 void (async () => {
     await handlers.get("resourceStart")("hmp-admin");
     assert.strictEqual(exportsSeen.get("status")().state, "ready");

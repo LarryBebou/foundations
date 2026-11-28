@@ -7,6 +7,8 @@ import uiModule = require("./ui");
 import type { HmpCoreSession } from "../../hmp-core/types";
 import type { Player } from "./internal";
 
+declare const Audio: { stopAllSounds(): void };
+
 const { loadConfig } = configModule;
 const { createPermissions } = permissionsModule;
 const { createRepository } = repositoryModule;
@@ -30,7 +32,7 @@ const config = loadConfig(Hmp);
 const repository = createRepository(database);
 const permissions = createPermissions({ core, config });
 const admin = createAdminService({
-    repository, permissions, core, inventory, banking, characters, jobs, spells, world, config, logger, migrations,
+    repository, permissions, core, inventory, banking, characters, jobs, spells, world, audio: { stopAllSounds: () => Audio.stopAllSounds() }, config, logger, migrations,
     listPlayers: () => PlayerManager.getAll(),
     getPlayer: (id) => PlayerManager.getById(id) || PlayerManager.getAll().find((player) => player.id === id) || null,
 });
@@ -56,6 +58,32 @@ Events.on("playerMoveEnded", (player: Player, owner: string, reason: HogwartsMpP
 if (config.command) {
     const commands = Hmp.command.createRouter({ logger, prefix: "[admin]" });
     commands.register(config.command, { description: "Open the HMP administration menu." }, ({ player }) => adminUi.open(player));
+    const silenceUsage = "Usage: /silence [room|server|on|off|restore] [reason]";
+    commands.register("silence", {
+        usage: "/silence [room|server|on|off|restore] [reason]",
+        description: "Stop the game's ambience once in your room or on the server, keep it off until /silence off, or bring it back now with /silence restore.",
+        guard: async ({ player }) => (await admin.permissions.has(player, "admin.environment")) || "Only administrators can use /silence.",
+    }, async ({ player, args, reply }) => {
+        const action = args[0] === undefined ? "room" : args[0];
+        const reason = args.slice(1).join(" ");
+        try {
+            if (action === "on" || action === "off") {
+                const enabled = await admin.actions.environment.silenceMode(player, action === "on", reason);
+                reply(enabled ? "The game's ambience is stopped for every player, in each room they enter and for those who join or reconnect, until /silence off." : "Silence mode is off, with no loading screen. The ambience comes back at each player's next load, or now for everyone with /silence restore.");
+                return;
+            }
+            if (action === "restore") {
+                const reloaded = await admin.actions.environment.restoreAmbience(player, reason);
+                reply(`Reloading the area of ${reloaded} player(s) in Overland where they stand, so the ambience comes back.`);
+                return;
+            }
+            if (action !== "room" && action !== "server") return void reply(silenceUsage);
+            const result = await admin.actions.environment.silence(player, action, reason);
+            reply(result.scope === "server" ? `Stopped every sound for ${result.players} player(s) on the server.` : `Stopped every sound for ${result.players} player(s) in ${result.region}.`);
+        } catch (error) {
+            reply(messageOf(error));
+        }
+    });
     Events.on("chatCommand", commands.handle);
 }
 
@@ -68,5 +96,6 @@ Events.on("resourceStart", async (name?: string) => {
     await admin.ready();
     if (config.bootstrapSecret) logger.warn("Closed-test bootstrap access is enabled. Remove HMP_ADMIN_BOOTSTRAP_SECRET after verified staff identities are available.");
     if (config.allowUnsafeAssertedBans) logger.warn("Unsafe asserted-identity bans are enabled. This must not be used in production.");
+    if (config.silenceAtStart) logger.info("Silence mode is on from startup (silenceAtStart): the game's ambience stays off until /silence off.");
     logger.info("Moderation, administration, recovery, and audit services ready");
 });

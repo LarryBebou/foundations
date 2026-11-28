@@ -7,6 +7,21 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Added
 
+- `hmp-admin` stops the game's ambience. `/silence` (or **Stop ambience** in the environment menu)
+  stops every sound playing at that moment for the players in the admin's room, matched on map, region
+  and virtual world, and `/silence server` for every connected player: the ambience and music loops
+  stay off, while footsteps, voices and spells start again with the next one. `/silence on` keeps the
+  ambience off until `/silence off`: each client stops the sounds once, then again in every room it
+  enters, never on a timer, and a player who joins or reconnects gets the mode once their session is
+  ready. `/silence off` ends the mode without a loading screen; the game does not start a stopped
+  ambience again by itself, so it comes back at each player's next load, or at once with
+  `/silence restore`, which reloads each Overland player's map where they stand behind its loading
+  screen. `"silenceAtStart": true` in `data/hmp-admin.json`, or `HMP_ADMIN_SILENCE_AT_START=true`, turns
+  silence mode on from every start. Only staff with `admin.environment` can run `/silence`; the command
+  refuses anyone else before doing anything. `actions.environment` gains `silence`, `silenced`,
+  `silenceMode` and `restoreAmbience`, gated by `admin.environment` and audited, and `status()` reports
+  `silenceMode`.
+
 - The `hmp-housewars` gamemode: houses fight each other for the House Cup. Players join a battle lobby as
   their character's house (`/housewars host [arena]`, `join`, `start`), and the houses fight
   best-of-`rounds` elimination rounds in an arena, a configured one or open ground around the host.

@@ -1,3 +1,5 @@
+declare const Audio: { stopAll(): boolean };
+
 interface NoclipMovement {
     forward: string;
     back: string;
@@ -191,11 +193,22 @@ function stop(): void {
     setInputFrozen(false);
 }
 
+let silenceActive = false;
+
+function setSilenceMode(enabled: boolean): void {
+    if (enabled === silenceActive) return;
+    silenceActive = enabled;
+    if (enabled) Audio.stopAll();
+}
+
 Events.on("hmp-admin:noclip", (raw: unknown) => {
     const command = parse<NoclipCommand>(raw, { enabled: false });
     if (command.enabled) enable(command); else disable();
 });
 Events.on("hmp-admin:freeze", (raw: unknown) => setInputFrozen(parse<{ frozen?: boolean }>(raw, {}).frozen === true));
-Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-admin") stop(); });
+Events.on("hmp-admin:silence", () => { Audio.stopAll(); });
+Events.on("hmp-admin:silence-mode", (raw: unknown) => setSilenceMode(parse<{ enabled?: boolean }>(raw, {}).enabled === true));
+Events.on("playerRegionChanged", () => { if (silenceActive) Audio.stopAll(); });
+Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-admin") { stop(); setSilenceMode(false); } });
 
 console.info("[hmp-admin] no-clip client ready");

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HmpAdminCapability, HmpAdminPlayerSummary, HmpAdminTravelDestination } from "../types";
+import type { HmpAdminCapability, HmpAdminPlayerSummary, HmpAdminSilenceResult, HmpAdminSilenceScope, HmpAdminTravelDestination } from "../types";
 import type {
     AdminConfig,
     AdminPermissions,
@@ -29,6 +29,7 @@ const ADMIN_HOLD = "hmp-admin";
 // hmp-admin walk replaced.
 const ADMIN_MOVE = `${ADMIN_HOLD}#`;
 const TRAVEL_PLACES = ["intro.gringotts", "intro.vault", "intro.cliffside"] as const;
+const AMBIENCE_MAPS: Readonly<Record<string, string>> = Object.freeze({ Overland: "/Game/Levels/Overland/Overland" });
 // The host answers every map travel within 180 s, timed out or not; this only covers an answer that never comes.
 const MAP_TRAVEL_GUARD_MS = 190000;
 const MAP_TRAVEL_FAILURES: Record<number, string> = {
@@ -53,18 +54,20 @@ function createAdminService(options: {
     jobs: Jobs;
     spells: Spells;
     world: World;
+    audio: { stopAllSounds(): void };
     config: AdminConfig;
     logger: Logger;
     migrations: Parameters<AdminRepository["start"]>[0];
     listPlayers: () => Player[];
     getPlayer: (id: number) => Player | null;
 }) {
-    const { repository, permissions, core, inventory, banking, characters, jobs, spells, world, config, logger, migrations, listPlayers, getPlayer } = options;
+    const { repository, permissions, core, inventory, banking, characters, jobs, spells, world, audio, config, logger, migrations, listPlayers, getPlayer } = options;
     const pendingTeleports = new Map<string, TeleportWaiter>();
     const pendingMapTravels = new Map<string, TeleportWaiter<HogwartsMpMapTravelCompletion>>();
     const activeMoves = new Map<string, { actorId: number; targetId: number; mode: "to" | "follow" }>();
     let moveSequence = 0;
     const activeNoclip = new Set<number>();
+    let silenceMode = config.silenceAtStart === true;
     let groupChanges: Promise<unknown> = Promise.resolve();
     const startedAt = Date.now();
     let state: "starting" | "ready" | "degraded" | "stopped" = "starting";
@@ -368,7 +371,68 @@ function createAdminService(options: {
             const baseline = world.environment.baseline();
             return audited(actor, "admin.environment", "environment.reset", null, reason, { previous, baseline }, () => world.environment.reset());
         },
+        async silence(actor: Player, rawScope: HmpAdminSilenceScope, reason = ""): Promise<HmpAdminSilenceResult> {
+            if (rawScope !== "room" && rawScope !== "server") throw new TypeError("scope must be room or server");
+            await permissions.require(actor, "admin.environment");
+            if (rawScope === "server") {
+                const count = listPlayers().length;
+                return audited(actor, "admin.environment", "environment.silence", null, reason, { scope: "server", players: count }, () => {
+                    audio.stopAllSounds();
+                    return { scope: "server", region: null, players: count };
+                });
+            }
+            const here = actor.location?.() ?? null;
+            if (!here || !here.regionId) throw adminError("HMP_ADMIN_REGION_UNKNOWN", "The game has not reported which room you are in yet.");
+            const listeners = listPlayers().filter((player) => {
+                const there = player.location?.() ?? null;
+                return there !== null && there.areaId === here.areaId && there.regionId === here.regionId && (player.virtualWorld ?? 0) === (actor.virtualWorld ?? 0);
+            });
+            return audited(actor, "admin.environment", "environment.silence", null, reason, { scope: "room", areaId: here.areaId, region: here.regionId, players: listeners.map((player) => player.id) }, () => {
+                for (const listener of listeners) listener.emit("hmp-admin:silence", "{}");
+                return { scope: "room", region: here.regionId, players: listeners.length };
+            });
+        },
+        async silenced(actor: Player): Promise<boolean> {
+            await permissions.require(actor, "admin.environment");
+            return silenceMode;
+        },
+        async silenceMode(actor: Player, rawEnabled: boolean, reason = ""): Promise<boolean> {
+            if (typeof rawEnabled !== "boolean") throw new TypeError("enabled must be a boolean");
+            const enabled = rawEnabled;
+            return audited(actor, "admin.environment", `environment.silence-mode.${enabled ? "enable" : "disable"}`, null, reason, { previous: silenceMode, enabled }, () => {
+                silenceMode = enabled;
+                for (const player of listPlayers()) sendSilenceMode(player);
+                return silenceMode;
+            });
+        },
+        async restoreAmbience(actor: Player, reason = ""): Promise<number> {
+            await permissions.require(actor, "admin.environment");
+            const reload = listPlayers().filter((player) => ambienceMap(player) !== null);
+            return audited(actor, "admin.environment", "environment.ambience-restore", null, reason, { reloaded: reload.map((player) => player.id) }, () => {
+                for (const player of reload) reloadAmbience(player);
+                return reload.length;
+            });
+        },
     });
+
+    function sendSilenceMode(player: Player): void {
+        try { player.emit("hmp-admin:silence-mode", JSON.stringify({ enabled: silenceMode })); }
+        catch (error) { logger.warn(`Could not send the silence mode to player #${player.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+
+    function ambienceMap(player: Player): string | null {
+        const here = player.location?.() ?? null;
+        if (!here || typeof player.travelToMap !== "function") return null;
+        return AMBIENCE_MAPS[here.areaId] ?? null;
+    }
+
+    function reloadAmbience(player: Player): void {
+        const here = player.location?.() ?? null;
+        const map = ambienceMap(player);
+        if (!here || !map) return;
+        try { player.travelToMap!(map, { position: { x: here.x, y: here.y, z: here.z }, yaw: here.yaw }); }
+        catch (error) { logger.warn(`Could not reload the ambience for player #${player.id}: ${error instanceof Error ? error.message : String(error)}`); }
+    }
 
     // Server-owned, so the admin's own client cannot undo it; a server without setVisible just leaves
     // the admin visible.
@@ -655,7 +719,10 @@ function createAdminService(options: {
     async function onSessionReady(current: ReturnType<typeof session>): Promise<boolean> {
         await startPromise;
         const ban = await repository.activeBan(current);
-        if (!ban) return false;
+        if (!ban) {
+            if (silenceMode) sendSilenceMode(current.player);
+            return false;
+        }
         current.player.kick?.(`Banned: ${ban.reason}`);
         return true;
     }
@@ -732,7 +799,7 @@ function createAdminService(options: {
         revalidateNoclip,
         disconnect,
         stop,
-        status: () => ({ state, lastError, ...permissions.status(), pendingTeleports: pendingTeleports.size, activeNoclip: activeNoclip.size, uptimeMs: Date.now() - startedAt }),
+        status: () => ({ state, lastError, ...permissions.status(), pendingTeleports: pendingTeleports.size, activeNoclip: activeNoclip.size, silenceMode, uptimeMs: Date.now() - startedAt }),
     });
 }
 

@@ -4,6 +4,7 @@
   "allowUnsafeAssertedBans": false,
   "teleportTimeoutMs": 120000,
   "auditPageSize": 50,
+  "silenceAtStart": false,
   "roleRules": [
     {
       "group": "admin",

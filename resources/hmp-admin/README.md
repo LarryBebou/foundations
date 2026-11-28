@@ -85,6 +85,24 @@ as shown above, to appoint the highest grade.
   configured `hmp-world` baseline. A custom live or baseline profile is added to the dropdown
   automatically. These runtime changes are not persisted and return to the configured baseline on
   server restart.
+- Ambience: `/silence` (or **Stop ambience** in the environment menu) stops the game's ambience for the
+  players in the admin's room (same map, region and virtual world, from `player.location()`), or with
+  `/silence server` for every connected player. It stops every sound playing at that moment: the
+  ambience and music loops the game started when the room loaded stay off, while footsteps, voices
+  and spells start again with the next one the player makes. `/silence on` keeps the ambience off:
+  every client stops the sounds once, then again in each room it enters (`playerRegionChanged`), never
+  on a timer, and players who join or reconnect get the mode when their session is ready. `/silence off`
+  ends the mode without a loading screen. The game does not start a stopped ambience again by itself:
+  it comes back at each player's next load (fast travel, a dungeon, a reconnect). `/silence restore`
+  (**Bring the ambience back now** in the menu) brings it back at once by reloading the map of every
+  player in Overland where they stand (`player.travelToMap` to the map they are in, behind its loading
+  screen); players in other maps are not reloaded. The mode lasts until `/silence off` or a restart of
+  the server or `hmp-admin`; with `"silenceAtStart": true` in `data/hmp-admin.json` (or
+  `HMP_ADMIN_SILENCE_AT_START=true`) it is on again from every start, until an admin runs
+  `/silence off`. Only staff with `admin.environment` can run `/silence`: anyone else is refused
+  before anything happens. Every action is audited as
+  `environment.silence`, `environment.silence-mode.enable` / `.disable` and
+  `environment.ambience-restore`.
 - Corrections: server-filtered, searchable custom/native inventory items, persistent player transmog from the
   Framework's 151 allowlisted human CharacterDefinitions, and spell grants,
   account/character groups, employment, and personal bank credits/debits in Galleons or another
