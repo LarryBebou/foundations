@@ -2,11 +2,77 @@ import assert = require("node:assert/strict");
 import test = require("node:test");
 import normalizeModule = require("../shared/normalize");
 import serviceModule = require("../server/service");
+import repositoryModule = require("../server/repository");
 import type { LedgerDraft } from "../server/internal";
 import type { HmpBankAccount, HmpBankTransaction } from "../types";
 
 const { normalizeCurrency, normalizeOrganization, amount, accountId, accountNumber } = normalizeModule;
 const { createBankingService } = serviceModule;
+const { createRepository } = repositoryModule;
+
+function ledgerDatabase(balances: Array<[number, number]>, ledger: { from: number | null; to: number | null; amount: number; applied: boolean }) {
+    const rows = new Map(balances.map(([id, balance]) => [id, {
+        id,
+        account_type: "organization",
+        character_id: null,
+        organization_id: `organization-${id}`,
+        label: `Account ${id}`,
+        currency_id: "native:galleons",
+        balance,
+        status: "active",
+        created_at: new Date(0),
+        updated_at: new Date(0),
+    }]));
+    const entry = {
+        id: 1,
+        reference_id: "bounded",
+        transaction_type: "transfer",
+        actor_character_id: null,
+        from_account_id: ledger.from,
+        to_account_id: ledger.to,
+        currency_id: "native:galleons",
+        amount: ledger.amount,
+        memo: "",
+        metadata_json: null,
+        source_resource: "test",
+        status: "pending",
+        error_text: "",
+        created_at: new Date(0),
+        applied_at: ledger.applied ? new Date(0) : null,
+        completed_at: null,
+    };
+    const tx = {
+        async single(sql: string, values: unknown[] = []) {
+            if (sql.includes("FROM hmp_bank_accounts")) {
+                const row = rows.get(values[0] as number);
+                return row ? { ...row } : null;
+            }
+            return { ...entry };
+        },
+        async update(sql: string, values: unknown[] = []) {
+            if (sql.includes("balance = balance - ?")) {
+                const [delta, id, floor] = values as number[];
+                const row = rows.get(id);
+                if (!row || row.balance < floor) return 0;
+                row.balance -= delta;
+                return 1;
+            }
+            if (sql.includes("balance = balance + ?")) {
+                const [delta, id, ceiling] = values as number[];
+                const row = rows.get(id);
+                if (!row || row.balance > ceiling) return 0;
+                row.balance += delta;
+                return 1;
+            }
+            if (sql.includes("applied_at = CURRENT_TIMESTAMP")) entry.applied_at = new Date(0);
+            if (sql.includes("status = 'completed'")) entry.status = "completed";
+            if (sql.includes("SET status = ?")) entry.status = values[0] as string;
+            return 1;
+        },
+    };
+    const database = { ...tx, async transaction(work: (handle: typeof tx) => unknown) { return work(tx); } };
+    return { database, rows };
+}
 
 function setup() {
     let accountSequence = 0;
@@ -325,4 +391,26 @@ test("drives a transfer using only server-resolved account numbers and balances"
     assert.strictEqual(state.inputs.length, 1);
     assert.strictEqual(state.alerts.length, 1);
     assert.ok(state.notifications.some((entry) => JSON.stringify(entry).includes("Transferred")));
+});
+
+test("bounds a bank credit by the amount it adds, not by the balance the account holds", async () => {
+    const near = Number.MAX_SAFE_INTEGER - 10;
+    const credit = ledgerDatabase([[1, near]], { from: null, to: 1, amount: 5, applied: false });
+    const applied = await createRepository(credit.database as never).apply("bounded");
+    assert.strictEqual(applied.status, "completed");
+    assert.strictEqual(credit.rows.get(1)!.balance, near + 5);
+
+    const half = 2 ** 52 - 1;
+    const overflow = ledgerDatabase([[1, half]], { from: null, to: 1, amount: 2 ** 52 + 10, applied: false });
+    await assert.rejects(createRepository(overflow.database as never).apply("bounded"), /safe integer range/);
+    assert.strictEqual(overflow.rows.get(1)!.balance, half);
+});
+
+test("returns a compensated transfer to a source close to the safe integer limit", async () => {
+    const near = Number.MAX_SAFE_INTEGER - 10;
+    const ledger = ledgerDatabase([[1, near], [2, 5]], { from: 1, to: 2, amount: 5, applied: true });
+    const compensated = await createRepository(ledger.database as never).fail("bounded", "compensated", "delivery failed", true);
+    assert.strictEqual(compensated.status, "compensated");
+    assert.strictEqual(ledger.rows.get(1)!.balance, near + 5);
+    assert.strictEqual(ledger.rows.get(2)!.balance, 0);
 });

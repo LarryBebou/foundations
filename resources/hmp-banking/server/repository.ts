@@ -180,7 +180,7 @@ function createRepository(database: Database): BankingRepository {
                 }
                 return transaction;
             }
-            const accounts = await lockedAccounts(transaction, tx);
+            await lockedAccounts(transaction, tx);
             if (transaction.fromAccountId !== null) {
                 const changed = await tx.update(
                     "UPDATE hmp_bank_accounts SET balance = balance - ? WHERE id = ? AND balance >= ? AND status = 'active'",
@@ -189,10 +189,9 @@ function createRepository(database: Database): BankingRepository {
                 if (!changed) throw Object.assign(new Error("bank account has insufficient funds"), { code: "HMP_BANK_FUNDS" });
             }
             if (transaction.toAccountId !== null) {
-                const destination = accounts.get(transaction.toAccountId)!;
                 const changed = await tx.update(
                     "UPDATE hmp_bank_accounts SET balance = balance + ? WHERE id = ? AND balance <= ? AND status = 'active'",
-                    [transaction.amount, transaction.toAccountId, MAX_AMOUNT - destination.balance],
+                    [transaction.amount, transaction.toAccountId, MAX_AMOUNT - transaction.amount],
                 );
                 if (!changed) throw new Error("bank account balance would exceed the safe integer range");
             }
@@ -223,7 +222,7 @@ function createRepository(database: Database): BankingRepository {
             if (!transaction) throw new Error(`bank transaction '${reference}' was not found`);
             if (transaction.status === "failed" || transaction.status === "compensated") return transaction;
             if (reverse && transaction.appliedAt) {
-                const accounts = await lockedAccounts(transaction, tx);
+                await lockedAccounts(transaction, tx);
                 if (transaction.toAccountId !== null) {
                     const changed = await tx.update(
                         "UPDATE hmp_bank_accounts SET balance = balance - ? WHERE id = ? AND balance >= ? AND status = 'active'",
@@ -232,10 +231,9 @@ function createRepository(database: Database): BankingRepository {
                     if (!changed) throw new Error("bank transaction compensation lacks destination funds");
                 }
                 if (transaction.fromAccountId !== null) {
-                    const source = accounts.get(transaction.fromAccountId)!;
                     const changed = await tx.update(
                         "UPDATE hmp_bank_accounts SET balance = balance + ? WHERE id = ? AND balance <= ? AND status = 'active'",
-                        [transaction.amount, transaction.fromAccountId, MAX_AMOUNT - source.balance],
+                        [transaction.amount, transaction.fromAccountId, MAX_AMOUNT - transaction.amount],
                     );
                     if (!changed) throw new Error("bank transaction compensation would overflow the source account");
                 }
