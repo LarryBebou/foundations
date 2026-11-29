@@ -543,7 +543,7 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
                     silenceMode
                         ? { id: "silence-off", title: "Turn silence mode off", description: "No loading screen: the ambience comes back at each player's next load." }
                         : { id: "silence-on", title: "Keep the ambience off", description: "Stop the game's ambience in every room each player enters, players who join or reconnect included, until it is turned off.", tone: "warning" },
-                    { id: "ambience-restore", title: "Bring the ambience back now", description: "Reload each Overland player's area where they stand, behind a short loading screen." },
+                    ...(silenceMode ? [] : [{ id: "ambience-restore", title: "Bring the ambience back now", description: "Reload the area of the Overland players in your room or on the whole server where they stand, behind a short loading screen." }]),
                     { id: "reset", title: "Reset to configured baseline", description: `${baseline.weather} at ${String(baseline.time.hour).padStart(2, "0")}:${String(baseline.time.minute).padStart(2, "0")} (${baseline.time.scale}x).`, tone: "warning" },
                 ],
             });
@@ -632,14 +632,24 @@ function createAdminUi(options: { admin: AdminService; ui: Ui; banking: Banking;
                 });
                 if (confirmation === "confirm") await run(player, () => admin.actions.environment.silenceMode(player, true), "Silence mode is on for the whole server.");
             } else if (choice === "silence-off") {
-                await run(player, () => admin.actions.environment.silenceMode(player, false), "Silence mode is off. The ambience comes back at each player's next load.");
+                await run(player, () => admin.actions.environment.silenceMode(player, false), "Silence mode is off. The ambience comes back at each player's next load, or now with \"Bring the ambience back now\".");
             } else if (choice === "ambience-restore") {
-                const confirmation = await ui.alert(player, {
-                    title: "Bring the ambience back now?",
-                    content: "Every player in Overland reloads their area where they stand, behind a short loading screen, and hears the game's ambience again.",
-                    confirmLabel: "Reload now", cancelLabel: "Cancel", cancel: true,
+                const result = await ui.input(player, {
+                    title: "Bring the ambience back now",
+                    fields: [
+                        {
+                            name: "scope", label: "Where", type: "select", required: true, default: "room",
+                            description: "Each Overland player there reloads their area where they stand, behind a short loading screen, and hears the game's ambience again.",
+                            options: [
+                                { label: "My room", value: "room", description: "The Overland players in the same room and world as you." },
+                                { label: "Whole server", value: "server", description: "Every connected player in Overland, wherever they are." },
+                            ],
+                        },
+                        { name: "reason", label: "Reason (optional)", type: "textarea", placeholder: "Add a note for the audit log…" },
+                    ],
+                    submitLabel: "Reload now",
                 });
-                if (confirmation === "confirm") await run(player, () => admin.actions.environment.restoreAmbience(player), "Ambience restored.");
+                if (result) await run(player, () => admin.actions.environment.restoreAmbience(player, text(result.scope) === "server" ? "server" : "room", text(result.reason)), "Ambience restored.");
             } else if (choice === "reset") {
                 const confirmation = await ui.alert(player, {
                     title: "Reset world environment?",

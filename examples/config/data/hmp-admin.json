@@ -5,6 +5,7 @@
   "teleportTimeoutMs": 120000,
   "auditPageSize": 50,
   "silenceAtStart": false,
+  "silenceCommand": "silence",
   "roleRules": [
     {
       "group": "admin",

@@ -381,12 +381,8 @@ function createAdminService(options: {
                     return { scope: "server", region: null, players: count };
                 });
             }
-            const here = actor.location?.() ?? null;
-            if (!here || !here.regionId) throw adminError("HMP_ADMIN_REGION_UNKNOWN", "The game has not reported which room you are in yet.");
-            const listeners = listPlayers().filter((player) => {
-                const there = player.location?.() ?? null;
-                return there !== null && there.areaId === here.areaId && there.regionId === here.regionId && (player.virtualWorld ?? 0) === (actor.virtualWorld ?? 0);
-            });
+            const here = roomOf(actor);
+            const listeners = playersInRoom(actor, here);
             return audited(actor, "admin.environment", "environment.silence", null, reason, { scope: "room", areaId: here.areaId, region: here.regionId, players: listeners.map((player) => player.id) }, () => {
                 for (const listener of listeners) listener.emit("hmp-admin:silence", "{}");
                 return { scope: "room", region: here.regionId, players: listeners.length };
@@ -405,15 +401,46 @@ function createAdminService(options: {
                 return silenceMode;
             });
         },
-        async restoreAmbience(actor: Player, reason = ""): Promise<number> {
+        async restoreAmbience(actor: Player, rawScope: HmpAdminSilenceScope, reason = ""): Promise<HmpAdminSilenceResult> {
+            if (rawScope !== "room" && rawScope !== "server") throw new TypeError("scope must be room or server");
             await permissions.require(actor, "admin.environment");
-            const reload = listPlayers().filter((player) => ambienceMap(player) !== null);
-            return audited(actor, "admin.environment", "environment.ambience-restore", null, reason, { reloaded: reload.map((player) => player.id) }, () => {
+            if (silenceMode) throw adminError("HMP_ADMIN_SILENCE_MODE_ON", "Silence mode is on, so the reload would stop the ambience again at once. Turn silence mode off first.");
+            if (rawScope === "server") {
+                const reload = listPlayers().filter((player) => ambienceMap(player) !== null);
+                return audited(actor, "admin.environment", "environment.ambience-restore", null, reason, { scope: "server", reloaded: reload.map((player) => player.id) }, () => {
+                    for (const player of reload) reloadAmbience(player);
+                    return { scope: "server", region: null, players: reload.length };
+                });
+            }
+            const here = roomOf(actor);
+            if (!AMBIENCE_MAPS[here.areaId]) throw adminError("HMP_ADMIN_AMBIENCE_AREA", `The ambience can only be brought back by a reload in ${Object.keys(AMBIENCE_MAPS).join(", ")}, and your room is in ${here.areaId || "an unknown area"}.`);
+            const reload = playersInRoom(actor, here).filter((player) => ambienceMap(player) !== null);
+            return audited(actor, "admin.environment", "environment.ambience-restore", null, reason, { scope: "room", areaId: here.areaId, region: here.regionId, reloaded: reload.map((player) => player.id) }, () => {
                 for (const player of reload) reloadAmbience(player);
-                return reload.length;
+                return { scope: "room", region: here.regionId, players: reload.length };
             });
         },
     });
+
+    function roomOf(actor: Player): HogwartsMpPlayerLocation {
+        const here = actor.location?.() ?? null;
+        if (!here || !here.regionId) throw adminError("HMP_ADMIN_REGION_UNKNOWN", "The game has not reported which room you are in yet.");
+        return here;
+    }
+
+    function playersInRoom(actor: Player, here: HogwartsMpPlayerLocation): Player[] {
+        return listPlayers().filter((player) => {
+            const there = player.location?.() ?? null;
+            return there !== null && there.areaId === here.areaId && there.regionId === here.regionId && (player.virtualWorld ?? 0) === (actor.virtualWorld ?? 0);
+        });
+    }
+
+    function syncSilenceMode(): number {
+        if (!silenceMode) return 0;
+        const ready = core.sessions.all().map((current) => current.player).filter((player): player is Player => Boolean(player));
+        for (const player of ready) sendSilenceMode(player);
+        return ready.length;
+    }
 
     function sendSilenceMode(player: Player): void {
         try { player.emit("hmp-admin:silence-mode", JSON.stringify({ enabled: silenceMode })); }
@@ -791,6 +818,7 @@ function createAdminService(options: {
         audit,
         noclip,
         ready: () => startPromise,
+        syncSilenceMode,
         onSessionReady,
         onTeleportComplete,
         onMapTravelComplete,

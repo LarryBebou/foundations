@@ -172,7 +172,7 @@ export interface HmpAdminEnvironmentActionsApi<P = HmpAdminPlayer> {
     silence(actor: P, scope: HmpAdminSilenceScope, reason?: string): Promise<HmpAdminSilenceResult>;
     silenced(actor: P): Promise<boolean>;
     silenceMode(actor: P, enabled: boolean, reason?: string): Promise<boolean>;
-    restoreAmbience(actor: P, reason?: string): Promise<number>;
+    restoreAmbience(actor: P, scope: HmpAdminSilenceScope, reason?: string): Promise<HmpAdminSilenceResult>;
 }
 
 export interface HmpAdminModerationApi<P = HmpAdminPlayer> {

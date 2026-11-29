@@ -48,7 +48,7 @@ await Core.groups.setAccount(accountId, "admin", 2, {
 
 The role mapping can be changed in `data/hmp-admin.json` with `roleRules`. Each rule has a group,
 minimum grade, and capability list. `"*"` grants all known admin capabilities. The resource also
-accepts `HMP_ADMIN_COMMAND`, `HMP_ADMIN_REQUIRE_VERIFIED`, and `HMP_ADMIN_CONFIG`.
+accepts `HMP_ADMIN_COMMAND`, `HMP_ADMIN_SILENCE_COMMAND`, `HMP_ADMIN_REQUIRE_VERIFIED`, and `HMP_ADMIN_CONFIG`.
 
 Every group named in `roleRules` is a staff group, and the Groups action holds it to a hierarchy.
 An administrator can change a staff group only for a player whose grade in it is below their own,
@@ -89,18 +89,27 @@ as shown above, to appoint the highest grade.
   players in the admin's room (same map, region and virtual world, from `player.location()`), or with
   `/silence server` for every connected player. It stops every sound playing at that moment: the
   ambience and music loops the game started when the room loaded stay off, while footsteps, voices
-  and spells start again with the next one the player makes. `/silence on` keeps the ambience off:
+  and spells start again with the next one the player makes. The client stops them with
+  `Audio.stopAll()`, which stops every sound in the engine, not only the game's: the looping sounds of
+  other resources stop too and do not start again unless that resource plays them again. In silence
+  mode this happens in every room each player enters. `/silence on` keeps the ambience off:
   every client stops the sounds once, then again in each room it enters (`playerRegionChanged`), never
-  on a timer, and players who join or reconnect get the mode when their session is ready. `/silence off`
+  on a timer, and players who join or reconnect get the mode when their session is ready, as do the
+  players already connected when `hmp-admin` starts again. `/silence off`
   ends the mode without a loading screen. The game does not start a stopped ambience again by itself:
   it comes back at each player's next load (fast travel, a dungeon, a reconnect). `/silence restore`
-  (**Bring the ambience back now** in the menu) brings it back at once by reloading the map of every
-  player in Overland where they stand (`player.travelToMap` to the map they are in, behind its loading
-  screen); players in other maps are not reloaded. The mode lasts until `/silence off` or a restart of
+  (**Bring the ambience back now** in the menu) brings it back at once by reloading the map of the
+  Overland players in the admin's room where they stand (`player.travelToMap` to the map they are in,
+  behind its loading screen), or with `/silence restore server` of every player in Overland; players
+  in other maps are not reloaded, and a room restore from another map is refused. A restore is refused
+  while silence mode is on, since the reload would stop the ambience again at once: turn the mode off
+  first. The mode lasts until `/silence off` or a restart of
   the server or `hmp-admin`; with `"silenceAtStart": true` in `data/hmp-admin.json` (or
-  `HMP_ADMIN_SILENCE_AT_START=true`) it is on again from every start, until an admin runs
-  `/silence off`. Only staff with `admin.environment` can run `/silence`: anyone else is refused
-  before anything happens. Every action is audited as
+  `HMP_ADMIN_SILENCE_AT_START=true`) it is on again from every start, until an admin turns it off.
+  The command is named by `"silenceCommand"` (default `"silence"`, or `HMP_ADMIN_SILENCE_COMMAND`), so a
+  server whose own `/silence` or `/mute` handles chat can rename it; an empty name registers no command
+  and leaves the environment menu. Only staff with `admin.environment` can run it: anyone else is
+  refused before anything happens. Every action is audited as
   `environment.silence`, `environment.silence-mode.enable` / `.disable` and
   `environment.ambience-restore`.
 - Corrections: server-filtered, searchable custom/native inventory items, persistent player transmog from the

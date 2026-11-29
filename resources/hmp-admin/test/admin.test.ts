@@ -198,6 +198,7 @@ function setup(overrides: Partial<AdminConfig> = {}) {
         ],
         protectedGroups: [],
         silenceAtStart: false,
+        silenceCommand: "silence",
         ...overrides,
     };
     const permissions = createPermissions({ core: core as never, config });
@@ -292,7 +293,7 @@ function setup(overrides: Partial<AdminConfig> = {}) {
         config, logger: { debug: () => true, info: () => true, warn: () => true, error: () => true }, migrations: [],
         listPlayers: () => players, getPlayer: (id) => players.find((entry) => entry.id === id) || null,
     });
-    return { service, permissions, config, connect, verifiedAdmin, assertedAdmin, verifiedTarget, assertedTarget, audit, warnings, bans, kicked, holds, emitted, visibility, groupRows, inventoryMutations, groupMutations, jobMutations, bankMutations, spellMutations, transmogMutations, environmentMutations, audioMutations };
+    return { service, permissions, config, connect, sessions, verifiedAdmin, assertedAdmin, verifiedTarget, assertedTarget, audit, warnings, bans, kicked, holds, emitted, visibility, groupRows, inventoryMutations, groupMutations, jobMutations, bankMutations, spellMutations, transmogMutations, environmentMutations, audioMutations };
 }
 
 test("requires verified staff identity but supports session-only closed-test bootstrap", async () => {
@@ -388,9 +389,9 @@ test("keeps the whole server silent for players who join or reconnect until it i
     assert.deepStrictEqual(modes(3), [true, false]);
     assert.deepStrictEqual(travels, [], "turning it off shows nobody a loading screen");
 
-    assert.strictEqual(await state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "after the ceremony"), 1);
+    assert.deepStrictEqual(await state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "server", "after the ceremony"), { scope: "server", region: null, players: 1 });
     assert.deepStrictEqual(travels, [["/Game/Levels/Overland/Overland", { position: { x: 300, y: 600, z: 300 }, yaw: 90 }]], "a restore reloads each Overland player's area where they stand, so the game starts its ambience again");
-    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedTarget));
+    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedTarget, "server"));
     assert.strictEqual(travels.length, 1);
     assert.strictEqual(await state.service.onSessionReady(lateSession), false);
     assert.deepStrictEqual(modes(5), [true, false]);
@@ -415,6 +416,83 @@ test("starts in silence mode when silenceAtStart is set, from the file or the en
     assert.strictEqual(await state.service.onSessionReady({ player: joined, playerId: 6, account: { id: 60 }, principal: { provider: "test", subject: "subject-60", trust: "verified" }, character: null } as never), false);
     assert.deepStrictEqual((state.emitted.get(6) || []).filter((entry) => entry.event === "hmp-admin:silence-mode").map((entry) => JSON.parse(String(entry.payload)).enabled), [true]);
     assert.deepStrictEqual(state.audit, []);
+});
+
+test("brings the ambience back in the admin's room by default, or on the whole server", async () => {
+    const state = setup();
+    const travels: Array<[number, string]> = [];
+    const place = (target: Player, areaId: string, regionId: string, virtualWorld = 0) => {
+        const base = target.location!()!;
+        target.location = () => ({ ...base, areaId, regionId });
+        (target as { virtualWorld: number }).virtualWorld = virtualWorld;
+        target.travelToMap = (map) => { travels.push([target.id, map]); return target.id; };
+    };
+    place(state.verifiedAdmin, "Overland", "Hogsmeade");
+    place(state.assertedAdmin, "Overland", "Hogsmeade");
+    place(state.verifiedTarget, "Overland", "Hogsmeade", 5);
+    place(state.assertedTarget, "Overland", "FeldcroftRegion");
+
+    assert.deepStrictEqual(await state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "room", "after the duel"), { scope: "room", region: "Hogsmeade", players: 2 });
+    assert.deepStrictEqual(travels.map(([id]) => id), [1, 2], "a room restore leaves other rooms and other worlds alone");
+    assert.deepStrictEqual(state.audit.at(-1)?.metadata, { scope: "room", areaId: "Overland", region: "Hogsmeade", reloaded: [1, 2] });
+
+    travels.length = 0;
+    assert.deepStrictEqual(await state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "server"), { scope: "server", region: null, players: 4 });
+    assert.deepStrictEqual(travels.map(([id]) => id), [1, 2, 3, 4]);
+
+    travels.length = 0;
+    place(state.verifiedAdmin, "Hogwarts", "GreatHall");
+    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "room"), (error: unknown) => (error as { code?: string }).code === "HMP_ADMIN_AMBIENCE_AREA");
+    place(state.verifiedAdmin, "Overland", "");
+    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "room"), /has not reported which room/);
+    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "hall" as never), /scope must be room or server/);
+    await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedTarget, "room"));
+    assert.deepStrictEqual(travels, []);
+    assert.deepStrictEqual(state.audit.map((entry) => entry.action), ["environment.ambience-restore", "environment.ambience-restore"]);
+});
+
+test("refuses to bring the ambience back while silence mode would stop it again", async () => {
+    const state = setup({ silenceAtStart: true });
+    const travels: number[] = [];
+    for (const target of [state.verifiedAdmin, state.verifiedTarget]) {
+        const base = target.location!()!;
+        target.location = () => ({ ...base, areaId: "Overland", regionId: "Hogsmeade" });
+        target.travelToMap = () => { travels.push(target.id); return target.id; };
+    }
+    for (const scope of ["room", "server"] as const) {
+        await assert.rejects(state.service.actions.environment.restoreAmbience(state.verifiedAdmin, scope), (error: unknown) => (error as { code?: string }).code === "HMP_ADMIN_SILENCE_MODE_ON");
+    }
+    assert.deepStrictEqual(travels, [], "nobody sits through a loading screen whose ambience would be stopped again at once");
+    assert.deepStrictEqual(state.audit, []);
+
+    await state.service.actions.environment.silenceMode(state.verifiedAdmin, false);
+    assert.deepStrictEqual(await state.service.actions.environment.restoreAmbience(state.verifiedAdmin, "room"), { scope: "room", region: "Hogsmeade", players: 2 });
+    assert.deepStrictEqual(travels, [1, 3]);
+});
+
+test("sends silence mode to every ready session when hmp-admin starts again", () => {
+    const silent = setup({ silenceAtStart: true });
+    const joining = silent.connect(7, "Ginny", 70);
+    silent.sessions.delete(joining.id);
+    assert.strictEqual(silent.service.syncSilenceMode(), 4);
+    const modes = (id: number) => (silent.emitted.get(id) || []).filter((entry) => entry.event === "hmp-admin:silence-mode").map((entry) => JSON.parse(String(entry.payload)).enabled);
+    assert.deepStrictEqual([1, 2, 3, 4].map(modes), [[true], [true], [true], [true]]);
+    assert.deepStrictEqual(modes(7), [], "a player whose session is not ready yet gets the mode from hmp:session:ready");
+
+    const loud = setup();
+    assert.strictEqual(loud.service.syncSilenceMode(), 0);
+    assert.ok([1, 2, 3, 4].every((id) => !(loud.emitted.get(id) || []).some((entry) => entry.event === "hmp-admin:silence-mode")));
+});
+
+test("names the silence command from the file or the environment, and an empty name turns it off", () => {
+    const Hmp = (file: Record<string, unknown> = {}) => ({ config: { load: (_path: string, options: { defaults: Record<string, unknown> }) => ({ ...structuredClone(options.defaults), ...file }), env: { boolean: (_value: unknown, fallback: boolean) => fallback } } });
+    assert.strictEqual(loadConfig(Hmp() as never, { env: {} }).silenceCommand, "silence");
+    assert.strictEqual(loadConfig(Hmp({ silenceCommand: " Ambience " }) as never, { env: {} }).silenceCommand, "ambience");
+    assert.strictEqual(loadConfig(Hmp({ silenceCommand: "" }) as never, { env: {} }).silenceCommand, "");
+    assert.strictEqual(loadConfig(Hmp() as never, { env: { HMP_ADMIN_SILENCE_COMMAND: "" } }).silenceCommand, "");
+    assert.strictEqual(loadConfig(Hmp({ silenceCommand: "" }) as never, { env: { HMP_ADMIN_SILENCE_COMMAND: "hush" } }).silenceCommand, "hush");
+    assert.throws(() => loadConfig(Hmp({ silenceCommand: "/mute" }) as never, { env: {} }), /silenceCommand must be empty or 1-32 letters/);
+    assert.throws(() => loadConfig(Hmp({ silenceCommand: "admin" }) as never, { env: {} }), /silenceCommand must differ from command/);
 });
 
 test("loads no-clip slow movement and local hiding with safe defaults", () => {
