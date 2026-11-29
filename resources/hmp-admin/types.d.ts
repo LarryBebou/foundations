@@ -152,6 +152,14 @@ export interface HmpAdminActionsApi<P = HmpAdminPlayer> {
     reconcile(actor: P, reference: string, resolution: "complete" | "compensate" | "fail", reason: string): Promise<boolean>;
 }
 
+export type HmpAdminSilenceScope = "room" | "server";
+
+export interface HmpAdminSilenceResult {
+    scope: HmpAdminSilenceScope;
+    region: string | null;
+    players: number;
+}
+
 export interface HmpAdminEnvironmentActionsApi<P = HmpAdminPlayer> {
     state(actor: P): Promise<HmpWorldEnvironmentState | null>;
     weather(actor: P, weather: string, reason?: string): Promise<boolean>;
@@ -161,6 +169,10 @@ export interface HmpAdminEnvironmentActionsApi<P = HmpAdminPlayer> {
     timeScale(actor: P, scale: number, reason?: string): Promise<boolean>;
     reset(actor: P, reason?: string): Promise<HmpWorldEnvironmentState | null>;
     baseline(actor: P): Promise<Readonly<HmpWorldEnvironmentConfig>>;
+    silence(actor: P, scope: HmpAdminSilenceScope, reason?: string): Promise<HmpAdminSilenceResult>;
+    silenced(actor: P): Promise<boolean>;
+    silenceMode(actor: P, enabled: boolean, reason?: string): Promise<boolean>;
+    restoreAmbience(actor: P, scope: HmpAdminSilenceScope, reason?: string): Promise<HmpAdminSilenceResult>;
 }
 
 export interface HmpAdminModerationApi<P = HmpAdminPlayer> {

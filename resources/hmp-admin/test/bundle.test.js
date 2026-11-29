@@ -2,6 +2,7 @@ const assert = require("node:assert");
 const path = require("node:path");
 
 const exportsSeen = new Map();
+const registered = [];
 const handlers = new Map();
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 const database = {
@@ -10,8 +11,11 @@ const database = {
     query: async () => [], single: async () => null,
     insert: async () => 1, update: async () => 1,
 };
+const sent = [];
+const readyPlayer = { id: 1, nickname: "Ready", emit: (event, payload) => sent.push({ id: 1, event, payload }) };
+const joiningPlayer = { id: 2, nickname: "Joining", emit: (event, payload) => sent.push({ id: 2, event, payload }) };
 const core = {
-    sessions: { get: () => null, all: () => [] },
+    sessions: { get: () => null, all: () => [{ player: readyPlayer, playerId: 1 }] },
     groups: { effective: async () => [] },
 };
 const ui = { notify: () => true, input: async () => null, context: async () => null, close: () => true };
@@ -41,15 +45,16 @@ global.Imports = {
         if (name === "hmp-world") return world;
         if (name === "hmp-lib") return {
             logger: { create: () => logger },
-            config: { load: (_path, options) => ({ ...options.defaults }), env: { boolean: (_value, fallback) => fallback } },
-            command: { createRouter: () => ({ register() {}, handle() {} }) },
+            config: { load: (_path, options) => ({ ...options.defaults, silenceAtStart: true, silenceCommand: "ambience" }), env: { boolean: (_value, fallback) => fallback } },
+            command: { createRouter: () => ({ register(name) { registered.push(name); }, handle() {} }) },
         };
         throw new Error(`Unexpected import ${name}`);
     },
 };
 global.Events = { on: (name, handler) => handlers.set(name, handler) };
-global.PlayerManager = { getAll: () => [], getById: () => null };
+global.PlayerManager = { getAll: () => [readyPlayer, joiningPlayer], getById: () => null };
 delete process.env.HMP_ADMIN_BOOTSTRAP_SECRET;
+delete process.env.HMP_ADMIN_SILENCE_COMMAND;
 
 require(path.resolve(__dirname, "..", "dist", "server.js"));
 
@@ -65,6 +70,7 @@ assert.ok(handlers.has("playerHoldEnded"));
 assert.ok(handlers.has("playerMoveEnded"));
 handlers.get("playerMoveEnded")({ id: 9, nickname: "Elsewhere" }, "rp-escort#1", "arrived");
 assert.ok(handlers.has("chatCommand"));
+assert.deepStrictEqual(registered, ["admin", "ambience"], "the silence command is registered under its configured name");
 assert.ok(handlers.has("resourceStart"));
 assert.ok(handlers.has("resourceStop"));
 const clientHandlers = new Map();
@@ -131,10 +137,37 @@ assert.deepStrictEqual(input, ["stop", "restore", "stop", "restore"], "stopping 
 assert.deepStrictEqual(fallResets, [{ collision: false }, { collision: false }, { collision: false }], "every way out of no-clip resets the fall before collision returns");
 assert.strictEqual(collision, true);
 
+let stopAlls = 0;
+global.Audio = { stopAll: () => { stopAlls++; return true; } };
+const silenceMode = (enabled) => clientHandlers.get("hmp-admin:silence-mode")(JSON.stringify({ enabled }));
+const enterRegion = (region) => clientHandlers.get("playerRegionChanged")(region);
+assert.ok(clientHandlers.has("hmp-admin:silence"));
+assert.ok(clientHandlers.has("hmp-admin:silence-mode"));
+assert.ok(clientHandlers.has("playerRegionChanged"));
+const timersBefore = intervals.length;
+clientHandlers.get("hmp-admin:silence")("{}");
+assert.strictEqual(stopAlls, 1);
+enterRegion("HOG_GreatHall");
+assert.strictEqual(stopAlls, 1, "a one-off stop leaves later rooms alone");
+silenceMode(true);
+silenceMode(true);
+assert.strictEqual(stopAlls, 2, "silence mode stops the sounds once when it starts");
+enterRegion("HOG_GreatHall");
+assert.strictEqual(stopAlls, 3, "each room the player enters is silenced as its ambience starts");
+assert.strictEqual(intervals.length, timersBefore, "silence mode never stops sounds on a timer, so the player's own sounds keep playing");
+silenceMode(false);
+enterRegion("HOG_Courtyard");
+assert.strictEqual(stopAlls, 3, "turning silence mode off lets the game's ambience play again");
+silenceMode(true);
+clientHandlers.get("resourceStop")("hmp-admin");
+enterRegion("HOG_GreatHall");
+assert.strictEqual(stopAlls, 4, "stopping the resource ends silence mode");
+
 void (async () => {
     await handlers.get("resourceStart")("hmp-admin");
     assert.strictEqual(exportsSeen.get("status")().state, "ready");
     assert.strictEqual(exportsSeen.get("status")().bootstrapEnabled, false);
     assert.strictEqual(exportsSeen.get("status")().activeNoclip, 0);
+    assert.deepStrictEqual(sent, [{ id: 1, event: "hmp-admin:silence-mode", payload: JSON.stringify({ enabled: true }) }], "a start with silenceAtStart sends the mode to every ready session, and to nobody still joining");
     console.log("hmp-admin bundle contract passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

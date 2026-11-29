@@ -55,6 +55,8 @@ export interface AdminConfig extends Record<string, unknown> {
     protectedGroups: string[];
     bootstrapSecret: string;
     noclip: AdminNoclipConfig;
+    silenceAtStart: boolean;
+    silenceCommand: string;
 }
 
 export interface AuditStart {

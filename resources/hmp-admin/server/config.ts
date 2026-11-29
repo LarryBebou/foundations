@@ -25,11 +25,21 @@ function loadConfig(Hmp: HmpLibServer<Player>, options: { env?: NodeJS.ProcessEn
             { group: "admin", minimumGrade: 3, capabilities: ["admin.ban", "admin.reconcile"] },
         ],
         protectedGroups: [],
+        silenceAtStart: false,
+        silenceCommand: "silence",
     };
     const config = Hmp.config.load<AdminConfig>(env.HMP_ADMIN_CONFIG || "data/hmp-admin.json", { cwd: options.cwd || process.cwd(), defaults });
     config.command = String(env.HMP_ADMIN_COMMAND || config.command || "admin").trim().toLowerCase();
     config.requireVerifiedIdentity = env.HMP_ADMIN_REQUIRE_VERIFIED === undefined ? config.requireVerifiedIdentity !== false : Hmp.config.env.boolean(env.HMP_ADMIN_REQUIRE_VERIFIED, true);
     config.allowUnsafeAssertedBans = env.HMP_ADMIN_UNSAFE_ASSERTED_BANS === undefined ? config.allowUnsafeAssertedBans === true : Hmp.config.env.boolean(env.HMP_ADMIN_UNSAFE_ASSERTED_BANS, false);
+    config.silenceAtStart = env.HMP_ADMIN_SILENCE_AT_START === undefined ? config.silenceAtStart === true : Hmp.config.env.boolean(env.HMP_ADMIN_SILENCE_AT_START, false);
+    config.silenceCommand = String(env.HMP_ADMIN_SILENCE_COMMAND ?? config.silenceCommand ?? "").trim().toLowerCase();
+    if (config.silenceCommand && !/^[a-z][a-z0-9_-]{0,31}$/.test(config.silenceCommand)) {
+        throw new TypeError("hmp-admin silenceCommand must be empty or 1-32 letters, digits, '_' or '-', starting with a letter");
+    }
+    if (config.silenceCommand && config.silenceCommand === config.command) {
+        throw new TypeError("hmp-admin silenceCommand must differ from command");
+    }
     config.bootstrapSecret = String(env.HMP_ADMIN_BOOTSTRAP_SECRET || "");
     if (config.bootstrapSecret && Buffer.byteLength(config.bootstrapSecret, "utf8") < 16) {
         throw new TypeError("HMP_ADMIN_BOOTSTRAP_SECRET must contain at least 16 bytes");
