@@ -12,9 +12,10 @@ const player = {
 };
 const rival = { id: 2, nickname: "Rival", emit: recordDodge(2), sendChat() {} }; // an older host's player: no gear rules
 const session = { id: "s", participants: [{ playerId: 1, nickname: "Smoke" }, { playerId: 2, nickname: "Rival" }] };
-let definition = null, rules = {}, defaults = null;
+let definition = null, clashDefinition = null, rules = {}, defaults = null;
+const serverWarnings = [], clientEvents = new Map();
 const activity = {
-  definitions: { register: (value) => { definition = value; return async () => 0; } },
+  definitions: { register: (value) => { if (value.id === "duel:standard") definition = value; else clashDefinition = value; return async () => 0; } },
   sessions: { forPlayer: () => [], get: () => null, create: async () => { throw new Error("unused"); }, cancel: async () => {}, complete: async () => {}, start: async () => session },
   invitations: { list: () => [{ id: "i", sessionId: "s", activityId: "duel:standard" }], invite: async () => {}, accept: async () => session, decline: async () => {}, cancel: async () => {} },
 };
@@ -24,15 +25,24 @@ const migrated = [];
 const database = { transaction: async () => { throw new Error("unused"); }, migrate: async (resource, list) => { migrated.push([resource, list.length]); return {}; } };
 global.Exports = { register: (name, value) => serverExports.set(name, value) };
 const rateLimiter = () => { const used = new Map(); return { allow: (id) => { const count = used.get(id) || 0; if (count >= 5) return false; used.set(id, count + 1); return true; } }; };
-global.Imports = { get: (name) => name === "hmp-lib" ? { logger: { create: () => ({ info() {}, warn() {}, error() {} }) }, config: { load: (_p, o) => { defaults = o.defaults; return { ...o.defaults, cosmeticGear: true, dodge: false }; } }, player: { find: () => null }, rateLimit: { create: rateLimiter } } : name === "hmp-core" ? {} : name === "hmp-mysql" ? database : name === "hmp-activities" ? activity : name === "hmp-pvp" ? pvp : ui };
+global.Imports = { get: (name) => name === "hmp-lib" ? { logger: { create: () => ({ info() {}, warn: (message) => serverWarnings.push(message), error() {} }) }, config: { load: (_p, o) => { defaults = o.defaults; return { ...o.defaults, cosmeticGear: true, dodge: false }; } }, player: { find: () => null }, rateLimit: { create: rateLimiter } } : name === "hmp-core" ? {} : name === "hmp-mysql" ? database : name === "hmp-activities" ? activity : name === "hmp-pvp" ? pvp : ui };
 global.PlayerManager = { getById: (id) => id === 2 ? rival : player };
-global.Events = { on: (name, handler) => serverHandlers.set(name, handler) };
+let clashCommand = null; // the second chatCommand handler: /clash beside /duel
+global.Events = { on: (name, handler) => { if (name === "chatCommand" && serverHandlers.has(name)) clashCommand = handler; else serverHandlers.set(name, handler); }, onClient: (name, handler) => clientEvents.set(name, handler) };
 global.Pvp = { getRules: () => rules };
 const realSetTimeout = global.setTimeout;
 global.setTimeout = (handler, ms) => { timers.push({ handler, ms }); return timers.length; };
 require(path.resolve(__dirname, "..", "dist", "server.js"));
 global.setTimeout = realSetTimeout;
-assert.deepStrictEqual([...serverExports.keys()], ["challenge", "accept", "decline", "cancel", "forfeit", "status", "ranking"]);
+assert.deepStrictEqual([...serverExports.keys()], ["challenge", "accept", "decline", "cancel", "forfeit", "status", "clash", "ranking"]);
+// A host without WandLink (before HogwartsMP 1.9) keeps the clash mode off with one warning; duels carry on.
+assert.strictEqual(serverExports.get("clash").status().state, "off");
+assert.deepStrictEqual(serverWarnings.filter((message) => /WandLink/.test(message)).length, 1);
+assert.match(serverWarnings[0], /HogwartsMP 1\.9/);
+assert.strictEqual(clashDefinition.id, "duel:clash");
+// The client's press is the only clash event the server takes from it.
+assert.deepStrictEqual([...clientEvents.keys()], ["hmp-duels:clash:push"]);
+assert.ok(serverHandlers.has("wandLinkEnded"));
 assert.strictEqual(serverExports.get("ranking").config().initialRating, 1000);
 // The ranking migrates its own tables when the resource starts.
 serverHandlers.get("resourceStart")("hmp-duels");
@@ -79,6 +89,25 @@ clientHandlers.get("hmp-duels:end")({ result: "cancelled" });
 clientHandlers.get("hmp-duels:dodge")({ enabled: false });
 clientHandlers.get("resourceStop")("hmp-duels");
 assert.deepStrictEqual(dodgeCalls, [false, true, false, true]);
+// Wand clash: the client binds the server's push key, sends presses no faster than the server takes them, and holds
+// its input only while the server stuns it; hmp-ui's contest strip, driven by the server, shows the rest.
+const binds = [], pushes = [], inputs = [];
+global.Key = { bind: (key, state, handler) => { binds.push([key, state, handler]); return true; }, unbind: (key) => { binds.push(["unbind", key]); return true; } };
+global.Events.emitServer = (name, payload) => pushes.push([name, payload]);
+global.LocalPlayer = { ...global.LocalPlayer, stopPlayerInput: () => inputs.push("stop"), restorePlayerInput: () => inputs.push("restore") };
+calls.length = 0;
+clientHandlers.get("hmp-duels:clash:start")(JSON.stringify({ opponentName: "Rival", key: "f", minPushIntervalMs: 75 }));
+assert.deepStrictEqual(binds[0].slice(0, 2), ["f", "down"]);
+assert.deepStrictEqual(calls, [], "the strip, not a game notice, shows the clash");
+binds[0][2](); binds[0][2]();
+assert.deepStrictEqual(pushes, [["hmp-duels:clash:push", undefined]]);
+clientHandlers.get("hmp-duels:clash:end")(JSON.stringify({ result: "lost", opponentName: "Rival", healthLost: 50 }));
+assert.deepStrictEqual(binds.at(-1), ["unbind", "f"]);
+clientHandlers.get("hmp-duels:clash:stun")(JSON.stringify({ seconds: 4 }));
+clientHandlers.get("hmp-duels:clash:stun")(JSON.stringify({ seconds: 4 }));
+clientHandlers.get("hmp-duels:clash:stun")(JSON.stringify({ seconds: 0 }));
+clientHandlers.get("resourceStop")("hmp-duels");
+assert.deepStrictEqual(inputs, ["stop", "restore"]);
 console.warn = realWarn;
 
 // cosmeticGear, off by default, makes a new host's duelist's gear cosmetic for the duel and gives their own rules back
@@ -98,6 +127,14 @@ void (async () => {
   for (let i = 0; i < 6; i++) command(player, "duel top", "duel", ["top"]);
   await new Promise((resolve) => setImmediate(resolve));
   assert.strictEqual(chat.filter((message) => message.includes("Please slow down.")).length, 1);
+  // /clash answers on its own command, and says the mode is off on this host.
+  clashCommand(player, "clash status", "clash", ["status"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(chat.includes("[clash] off: 0 pending, 0 live"));
+  // `/clash accept <player>` names the challenger; one it cannot find is refused, not guessed.
+  clashCommand(player, "clash accept Nobody", "clash", ["accept", "Nobody"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(chat.includes("[clash] Usage: /clash accept [#playerId|nickname]"));
 
   // A rating notice goes only to a player still in the character that fought: player ids get reused.
   const ratedHandlers = new Map(), ratedExports = new Map(), ratedEvents = [], ratedNotes = [];
@@ -106,7 +143,7 @@ void (async () => {
   const ratedSession = { id: "s", participants: [{ playerId: 1, nickname: "Player 1" }, { playerId: 2, nickname: "Player 2" }] };
   let ratedDefinition;
   const ratedActivities = {
-    definitions: { register: (value) => { ratedDefinition = value; return async () => {}; } },
+    definitions: { register: (value) => { if (value.id === "duel:standard") ratedDefinition = value; return async () => {}; } },
     sessions: { forPlayer: () => [], get: () => session, create: async () => { throw new Error("unused"); }, cancel: async () => {}, complete: async () => {}, start: async () => session },
     invitations: { list: () => [{ id: "i", sessionId: "s", activityId: "duel:standard" }], invite: async () => {}, accept: async () => session, decline: async () => {}, cancel: async () => {} },
   };
@@ -123,7 +160,9 @@ void (async () => {
   const ratedDb = { ...transaction, transaction: async (work) => work(transaction), migrate: async () => ({}) };
   const lib = { logger: { create: () => ({ info() {}, warn() {}, error() {} }) }, config: { load: (_path, options) => ({ ...options.defaults }) }, player: { find: () => null }, rateLimit: { create: rateLimiter } };
   global.Exports = { register: (name, value) => ratedExports.set(name, value) };
-  global.Events = { on: (name, handler) => ratedHandlers.set(name, handler), emit: (name, payload) => ratedEvents.push([name, payload]) };
+  global.Events = { on: (name, handler) => ratedHandlers.set(name, handler), onClient() {}, emit: (name, payload) => ratedEvents.push([name, payload]) };
+  // A host with WandLink turns the clash mode on.
+  global.WandLink = { start: () => ({ active: true, connected: false, ratio: 0.5 }), of: () => null };
   global.PlayerManager = { getById: (id) => ratedPlayers.find((entry) => entry.id === id) || null };
   global.Imports = { get: (name) => name === "hmp-lib" ? lib : name === "hmp-core" ? { characters: { active: (value) => active.get(typeof value === "number" ? value : value.id) || null } } : name === "hmp-mysql" ? ratedDb : name === "hmp-activities" ? ratedActivities : name === "hmp-pvp" ? { policy: { register: () => () => {} }, setPair: () => true, getRules: () => ({}) } : ui };
   const realTimeout = global.setTimeout;
@@ -132,6 +171,8 @@ void (async () => {
   delete require.cache[bundlePath];
   require(bundlePath);
   global.setTimeout = realTimeout;
+  assert.strictEqual(ratedExports.get("clash").status().state, "ready");
+  delete global.WandLink;
   ratedHandlers.get("resourceStart")("hmp-duels");
   assert.strictEqual(await ratedExports.get("accept")(ratedPlayers[1]), true);
   ratedDefinition.onCompleted({ session: ratedSession, result: { winnerId: 1, loserId: 2, reason: "ko" } });
@@ -152,7 +193,7 @@ void (async () => {
   // Ranking off loads without hmp-mysql at all.
   const offExports = new Map(), offHandlers = new Map();
   global.Exports = { register: (name, value) => offExports.set(name, value) };
-  global.Events = { on: (name, handler) => offHandlers.set(name, handler) };
+  global.Events = { on: (name, handler) => offHandlers.set(name, handler), onClient() {} };
   global.Imports = { get: (name) => {
     if (name === "hmp-mysql") throw new Error("hmp-mysql is not installed");
     if (name === "hmp-lib") return { ...lib, config: { load: (_path, options) => ({ ...options.defaults, ranking: { enabled: false } }) } };

@@ -6,7 +6,7 @@ const Hmp = Imports.get("hmp-lib");
 const logger = Hmp.logger.create("hmp-ui");
 const ui = createUiService<HmpUiPlayer>({ logger });
 
-for (const name of ["notify", "alert", "input", "context", "progress", "close", "status"] as const) Exports.register(name, ui[name]);
+for (const name of ["notify", "alert", "input", "context", "progress", "contest", "close", "status"] as const) Exports.register(name, ui[name]);
 
 Events.onClient("hmp-ui:response", (player, payload) => ui.onResponse(player, payload));
 Events.onClient("hmp-ui:change", (player, payload) => ui.onChange(player, payload));

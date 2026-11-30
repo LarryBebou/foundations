@@ -1,4 +1,5 @@
 import serviceModule = require("./service");
+import clashModule = require("./clash");
 import rankingModule = require("./ranking");
 import ratingModule = require("./rating");
 import repositoryModule = require("./repository");
@@ -9,10 +10,11 @@ import type { HmpCore } from "../../hmp-core/types";
 import type { HmpLibServer } from "../../hmp-lib/types";
 import type { HmpPvp } from "../../hmp-pvp/types";
 import type { HmpUiServer } from "../../hmp-ui/types";
-import type { HmpDuelMatchRecord, HmpDuelPlayer, HmpDuelRatedEvent, HmpDuelStanding } from "../types";
+import type { HmpDuelClashEvent, HmpDuelMatchRecord, HmpDuelPlayer, HmpDuelRatedEvent, HmpDuelStanding } from "../types";
 import type { MatchDraft, RecordedDuel } from "./internal";
 
 const { createDuelService } = serviceModule;
+const { createClashService, clashConfig } = clashModule;
 const { createRanking } = rankingModule;
 const { rankingConfig } = ratingModule;
 const { createRepository } = repositoryModule;
@@ -29,6 +31,7 @@ const countdownSeconds = Math.max(1, Math.min(10, Math.floor(Number(loaded.count
 const invitationTtlSeconds = Math.max(10, Math.min(300, Math.floor(Number(loaded.invitationTtlSeconds) || 30)));
 const koHp = Math.max(1, Math.min(100, Number(loaded.koHp) || 1));
 const rankingSettings = rankingConfig(loaded.ranking);
+const clashSettings = clashConfig(loaded.clash, String(loaded.command || "duel"));
 // An off ranking needs no database at all; hmp-mysql is imported only when there is something to store.
 const ranking = createRanking({ repository: rankingSettings.enabled ? createRepository(Imports.get<HmpMySQL>("hmp-mysql")) : null, migrations, config: rankingSettings });
 const rankingQueries = Hmp.rateLimit.create<number>({ limit: 5, windowMs: 5000 });
@@ -102,7 +105,59 @@ const duels = createDuelService({
     },
 });
 
+// The game's wand link arrived in HogwartsMP 1.9; without it the clash mode stays off and duels carry on.
+const hostLink = typeof WandLink !== "undefined" && typeof WandLink?.start === "function" ? WandLink : null;
+if (clashSettings.enabled && !hostLink) logger.warn("Wand clashes need HogwartsMP 1.9 or newer for WandLink; the clash mode is off");
+const CLASH_HOLD = "hmp-duels:clash";
+// Three offers per challenger in 30 s: enough to retry, too few to flood anyone with prompts.
+const clashOffers = Hmp.rateLimit.create<number>({ limit: 3, windowMs: 30_000 });
+const host = (player: HmpDuelPlayer) => player as unknown as HogwartsMpPlayer;
+const clashes = createClashService<HmpDuelPlayer>({
+    activities, config: clashSettings, invitationTtlSeconds,
+    player: (id) => PlayerManager.getById(id),
+    startLink: hostLink ? (a, b, maxDistance) => hostLink.start(host(a), host(b), { maxDistance }) : null,
+    pushLink: (link, member, amount) => (link as HogwartsMpWandLink).push(host(member), amount),
+    endLink: (link, winner) => { (link as HogwartsMpWandLink).end(winner ? host(winner) : null); },
+    linked: (player) => { try { return !!hostLink?.of(host(player)); } catch (_) { return false; } },
+    position: (player) => player.position ? { x: Number(player.position.x), y: Number(player.position.y), z: Number(player.position.z) } : null,
+    dead: (player) => { try { return host(player).isDead?.() === true; } catch (_) { return false; } },
+    vitals: (id) => { try { return Pvp.getVitals(id); } catch (_) { return null; } },
+    setHealth: (id, hp) => {
+        const player = PlayerManager.getById(id);
+        if (typeof player?.setHealth !== "function") return false;
+        try { player.setHealth(hp); return true; } catch (_) { return false; }
+    },
+    // The stun: a server-owned hold where they stand, which also ends by itself after `ms`.
+    hold: (id, ms) => {
+        const player = PlayerManager.getById(id);
+        if (typeof player?.hold !== "function" || !player.position) return false;
+        try { return player.hold({ owner: CLASH_HOLD, x: player.position.x, y: player.position.y, z: player.position.z, radius: 25, radiusZ: 100, mode: "clamp", ttlMs: ms }); }
+        catch (_) { return false; }
+    },
+    release: (id) => { try { PlayerManager.getById(id)?.release?.(CLASH_HOLD); } catch (_) { /* left while stunned */ } },
+    // The stun's guard is an hmp-pvp rule: no player may hit a stunned one.
+    pvp,
+    allowOffer: (id) => clashOffers.allow(id),
+    character: (id) => characterOf(id),
+    emit: (player, event, payload) => player.emit(event, JSON.stringify(payload)),
+    notify: (player, message, tone = "inform") => { ui.notify(player, { title: "Wand clash", description: message, tone }); },
+    // hmp-ui's contest strip: the viewer on the left, the clash point as the bar, then the push key or the result.
+    view: (player, view) => {
+        try {
+            ui.contest(player, !view ? null : {
+                title: "Wand clash", left: view.left, right: view.right, value: view.value, result: view.result, detail: view.detail,
+                ...(view.result ? {} : view.connected ? { key: view.key, hint: "Press to push" } : { hint: "The beams are reaching out" }),
+            });
+        } catch (error) { logger.warn(`Could not show the clash strip: ${messageOf(error)}`); }
+    },
+    finished: (event: HmpDuelClashEvent) => { Events.emit("hmp:duels:clashed", event); },
+    warn: (message) => logger.warn(message),
+});
+
 for (const name of ["challenge", "accept", "decline", "cancel", "forfeit", "status"] as const) Exports.register(name, duels[name]);
+Exports.register("clash", Object.freeze({
+    challenge: clashes.challenge, accept: clashes.accept, decline: clashes.decline, cancel: clashes.cancel, forfeit: clashes.forfeit, cooldown: clashes.cooldown, status: clashes.status,
+}));
 Exports.register("ranking", Object.freeze({
     standing: ranking.standing, leaderboard: ranking.leaderboard, history: ranking.history, status: ranking.status, config: ranking.config,
 }));
@@ -174,11 +229,56 @@ if (loaded.enableCommands !== false) Events.on("chatCommand", (player: HmpDuelPl
     })().catch((error) => reply(error instanceof Error ? error.message : String(error)));
 });
 
-Events.on("hmp:activities:invitation:expired", (payload: unknown) => { void duels.expired(payload); });
+async function promptClash(target: HmpDuelPlayer, challenger: HmpDuelPlayer): Promise<void> {
+    const answer = await ui.alert(target, {
+        title: "Wand clash",
+        content: `${challenger.nickname} raises a wand for a clash. Your beams lock and the harder push wins; the loser loses some health, nobody dies.`,
+        confirmLabel: "Accept", cancelLabel: "Decline", cancel: true, timeoutMs: invitationTtlSeconds * 1000,
+    });
+    // A prompt closed without an answer (a typed /clash accept, or its time running out) decides nothing: the
+    // invitation still stands until it is answered or expires on its own.
+    if (answer === null) return;
+    try {
+        if (answer === "confirm") await clashes.accept(target, challenger);
+        else await clashes.decline(target, "clash declined", challenger);
+    } catch (error) {
+        ui.notify(target, { title: "Wand clash", description: `The clash could not start: ${messageOf(error)}`, tone: "warning" });
+    }
+}
+
+if (loaded.enableCommands !== false && clashSettings.enabled) Events.on("chatCommand", (player: HmpDuelPlayer, _message: unknown, rawCommand: unknown, rawArgs: unknown) => {
+    if (String(rawCommand || "").toLowerCase() !== clashSettings.command) return;
+    const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
+    const reply = (message: string) => player.sendChat?.(`[clash] ${message}`);
+    void (async () => {
+        const action = String(args[0] || "").toLowerCase();
+        if (action === "accept" || action === "decline") {
+            // `/clash accept <player>` answers that challenger; without one, the newest offer.
+            const from = args.length > 1 ? Hmp.player.find(args.slice(1).join(" "), player) : null;
+            if (args.length > 1 && !from) { reply(`Usage: /${clashSettings.command} ${action} [#playerId|nickname]`); return; }
+            ui.close(player, "clash answered");
+            const answered = action === "accept" ? await clashes.accept(player, from ?? undefined) : await clashes.decline(player, "clash declined", from ?? undefined);
+            reply(answered ? `clash ${action}d` : from ? `no pending clash from ${from.nickname}` : "no pending clash"); return;
+        }
+        if (action === "cancel") { reply(await clashes.cancel(player) ? "clash withdrawn" : "no outgoing clash"); return; }
+        if (action === "forfeit") { reply(await clashes.forfeit(player) ? "clash forfeited" : "you are not in a wand clash"); return; }
+        if (action === "status") { const status = clashes.status(); reply(`${status.state}: ${status.pending} pending, ${status.live} live`); return; }
+        const target = action ? Hmp.player.find(args.join(" "), player) : null;
+        if (!target || target.id === player.id) { reply(`Usage: /${clashSettings.command} <#playerId|nickname> | accept [player] | decline [player] | cancel | forfeit | status`); return; }
+        const challenge = await clashes.challenge(player, target);
+        reply(`clash offered to ${target.nickname}; expires ${new Date(challenge.expiresAt).toLocaleTimeString()}`);
+        void promptClash(target, player).catch((error) => logger.warn(`Clash prompt failed: ${messageOf(error)}`));
+    })().catch((error) => reply(error instanceof Error ? error.message : String(error)));
+});
+
+// A press is all a client may say; the server rate-limits it and reads the winner off the link.
+Events.onClient("hmp-duels:clash:push", (player: HmpDuelPlayer) => { clashes.push(player); });
+Events.on("wandLinkEnded", (link: unknown, _winner: unknown, reason: unknown) => { clashes.linkEnded(link, String(reason || "")); });
+Events.on("hmp:activities:invitation:expired", (payload: unknown) => { void duels.expired(payload); void clashes.expired(payload); });
 Events.on("pvpDefeat", (victim: HmpDuelPlayer, killer: HmpDuelPlayer) => { void duels.defeated(victim, killer); });
-Events.on("playerDied", (player: HmpDuelPlayer) => { void duels.died(player); });
-Events.on("playerDisconnect", (player: HmpDuelPlayer) => { void duels.disconnected(player); });
-Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-duels") void duels.stop(); });
+Events.on("playerDied", (player: HmpDuelPlayer) => { void duels.died(player); void clashes.died(player); });
+Events.on("playerDisconnect", (player: HmpDuelPlayer) => { void duels.disconnected(player); void clashes.disconnected(player); });
+Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-duels") { void duels.stop(); void clashes.stop(); } });
 Events.on("resourceStart", (name?: string) => {
     if (name && name !== "hmp-duels") return;
     ranking.start().then(() => { if (ranking.status().state === "ready") logger.info("Duel ranking ready"); })

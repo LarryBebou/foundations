@@ -67,6 +67,10 @@ preserve them:
 - server beast capture: `Beast.bagOf`, `Beast.giveCaptured`, `Beast.takeCaptured` and the
   `beastCaptured` / `beastReleased` events (HogwartsMP `1.9` or newer), used by `hmp-beasts`; a
   build without them leaves `hmp-beasts` degraded with no bags kept.
+- server `WandLink` (`start`, `of`, `push`, `end`, `ratio`, `connected`, `active`) and the
+  `wandLinkEnded` event (HogwartsMP `1.9` or newer), with `player.setHealth`, `player.hold` and client
+  `LocalPlayer.stopPlayerInput` and `Key.getLabel`, used by the `hmp-duels` wand clash; a build without
+  `WandLink` keeps the clash mode off with one warning, and duels work as before.
 
 The current PvP host has one presentation caveat: relayed Killing Curse hits do not reproduce the
 victim-side green-bolt cosmetic. It does not weaken server arbitration or the duel health floor.

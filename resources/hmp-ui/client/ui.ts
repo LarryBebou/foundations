@@ -2,6 +2,7 @@ import normalizeModule = require("../shared/normalize");
 import type {
     HmpUiAlert,
     HmpUiClient,
+    HmpUiContest,
     HmpUiContextMenu,
     HmpUiInputDialog,
     HmpUiInputOptions,
@@ -11,7 +12,7 @@ import type {
     HmpUiProgress,
 } from "../types";
 
-const { normalizeNotification, normalizeAlert, normalizeInput, normalizeContext, normalizeProgress, liveField, fieldValue } = normalizeModule;
+const { normalizeNotification, normalizeAlert, normalizeInput, normalizeContext, normalizeProgress, normalizeContest, liveField, fieldValue } = normalizeModule;
 type RequestKind = "alert" | "input" | "context" | "progress";
 
 interface WebApi {
@@ -48,6 +49,8 @@ interface UiClientOptions {
     clearTimer?: typeof clearTimeout;
     game?: { notify(message: string): void };
     input?: { controls: { acquire(owner: { resource: string; id: string }): { release(): boolean } } };
+    /** The keyboard layout's label for a key (Key.getLabel); the key's own name in capitals without one. */
+    keyLabel?: (key: string) => string;
 }
 
 function parse(raw: unknown): Record<string, unknown> {
@@ -61,6 +64,7 @@ function parse(raw: unknown): Record<string, unknown> {
 function createUiClient(options: UiClientOptions): HmpUiClient & {
     receiveRequest(raw: unknown): boolean;
     receiveNotification(raw: unknown): boolean;
+    receiveContest(raw: unknown): boolean;
     receiveClose(raw?: unknown): boolean;
     stop(): void;
 } {
@@ -78,6 +82,10 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
     let active: RequestRecord | null = null;
     let focused = false;
     let notificationsVisible = false;
+    // The contest strip, like notifications, shows without focus; one waiting for the page is kept here.
+    let contestVisible = false;
+    let pendingContest: (HmpUiContest & { keyLabel?: string; version?: number }) | null = null;
+    let contestVersion = 0;
     let retryCount = 0;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let transitionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -111,13 +119,18 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         web.on(view, "ready", () => {
             ready = true;
             for (const notification of notifications.splice(0)) showNotification(notification);
+            if (pendingContest) { const waiting = pendingContest; pendingContest = null; presentContest(waiting); }
             pump();
         });
         web.on(view, "response", onPageResponse);
         web.on(view, "change", onPageChange);
-        web.on(view, "idle", () => {
+        // The page is idle once its last toast has gone and its contest strip, if any, has closed. It names the last
+        // strip it had seen: an idle from a strip that timed out must not hide a newer one already on its way.
+        web.on(view, "idle", (raw?: unknown) => {
             notificationsVisible = false;
-            if (!active && !transitionTimer) web.hideView(view);
+            const seen = Number(parse(raw).contest);
+            if (!Number.isFinite(seen) || seen >= contestVersion) contestVisible = false;
+            if (!active && !transitionTimer && !contestVisible) web.hideView(view);
         });
         return true;
     }
@@ -130,13 +143,42 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         web.emit(view, "notify", notification);
     }
 
+    function label(key: string): string {
+        try { return String(options.keyLabel?.(key) || "") || key.toUpperCase(); }
+        catch (_) { return key.toUpperCase(); }
+    }
+
+    function presentContest(contest: HmpUiContest & { keyLabel?: string; version?: number }): void {
+        if (!ensureView() || !ready) { pendingContest = contest; return; }
+        contestVisible = true;
+        web.showView(view);
+        web.emit(view, "contest", { ...contest, version: ++contestVersion });
+    }
+
+    function showContest(contest: HmpUiContest | null): boolean {
+        if (!contest) {
+            pendingContest = null;
+            if (contestVisible && view >= 0 && ready) web.emit(view, "contest", null);
+            return true;
+        }
+        presentContest({ ...contest, keyLabel: contest.key ? label(contest.key) : undefined });
+        return true;
+    }
+
+    function receiveContest(raw: unknown): boolean {
+        const value = typeof raw === "string" ? (() => { try { return JSON.parse(raw) as unknown; } catch (_) { return undefined; } })() : raw;
+        if (value === null) return showContest(null);
+        try { return showContest(normalizeContest(value as HmpUiContest)); }
+        catch (_) { return false; }
+    }
+
     function releaseFocus(): void {
         if (view < 0 || !focused) return;
         web.hideView(view);
         focused = false;
         controlLease?.release();
         controlLease = null;
-        if (notificationsVisible) web.showView(view);
+        if (notificationsVisible || contestVisible) web.showView(view);
     }
 
     function cancelTransition(): void {
@@ -151,7 +193,7 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         releaseFocus();
         if (view < 0) return;
         web.emit(view, "clear", id ? { id } : {});
-        if (!wasFocused && !notificationsVisible) web.hideView(view);
+        if (!wasFocused && !notificationsVisible && !contestVisible) web.hideView(view);
     }
 
     function bridgePresentation(id: string): void {
@@ -295,7 +337,7 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         releaseFocus();
         if (view >= 0) {
             web.emit(view, "clear", {});
-            if (!wasFocused && !notificationsVisible) web.hideView(view);
+            if (!wasFocused && !notificationsVisible && !contestVisible) web.hideView(view);
         }
         focused = false;
         return true;
@@ -313,6 +355,8 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         if (view >= 0) web.destroyView(view);
         view = -1;
         ready = false;
+        contestVisible = false;
+        pendingContest = null;
     }
 
     return Object.freeze({
@@ -321,10 +365,12 @@ function createUiClient(options: UiClientOptions): HmpUiClient & {
         input,
         context: (raw: HmpUiContextMenu) => enqueue<string | null>("context", normalizeContext(raw)),
         progress: (raw: HmpUiProgress) => enqueue<boolean>("progress", normalizeProgress(raw)),
+        contest: (raw: HmpUiContest | null) => showContest(raw === null ? null : normalizeContest(raw)),
         close,
-        status: () => ({ ready, queued: queue.length, active: active?.type || null, notificationsVisible }),
+        status: () => ({ ready, queued: queue.length, active: active?.type || null, notificationsVisible, contestVisible }),
         receiveRequest,
         receiveNotification,
+        receiveContest,
         receiveClose,
         stop,
     });

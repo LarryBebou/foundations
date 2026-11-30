@@ -17,7 +17,7 @@ global.Events = {
 };
 
 require(path.resolve(__dirname, "..", "dist", "server.js"));
-assert.deepStrictEqual([...serverExports.keys()], ["notify", "alert", "input", "context", "progress", "close", "status"]);
+assert.deepStrictEqual([...serverExports.keys()], ["notify", "alert", "input", "context", "progress", "contest", "close", "status"]);
 assert.ok(serverHandlers.has("client:hmp-ui:response"));
 assert.ok(serverHandlers.has("client:hmp-ui:change"));
 assert.ok(serverHandlers.has("playerDisconnect"));
@@ -43,13 +43,19 @@ global.Web = {
 global.Game = { notify() {}, lockControls() {}, areControlsLocked: () => false };
 
 require(path.resolve(__dirname, "..", "dist", "client.js"));
-assert.deepStrictEqual([...clientExports.keys()], ["notify", "alert", "input", "context", "progress", "close", "status"]);
+assert.deepStrictEqual([...clientExports.keys()], ["notify", "alert", "input", "context", "progress", "contest", "close", "status"]);
 assert.ok(clientHandlers.has("hmp-ui:request"));
 assert.ok(clientHandlers.has("hmp-ui:notify"));
+assert.ok(clientHandlers.has("hmp-ui:contest"));
+// The strip names its key by the layout's own label, from Key.getLabel.
+global.Key = { getLabel: (key) => `layout-${key}` };
+clientHandlers.get("hmp-ui:contest")(JSON.stringify({ left: "A", right: "B", value: 0.6, key: "e", hint: "Press to push" }));
 clientExports.get("notify")("Bundle ready");
 assert.ok(webHandlers.has("ready"));
 assert.ok(webHandlers.has("response"));
 assert.ok(webHandlers.has("change"));
+webHandlers.get("ready")();
+assert.strictEqual(pageEvents.find((entry) => entry.name === "contest").payload.keyLabel, "layout-e");
 const pagePath = path.resolve(__dirname, "..", "dist", "index.html");
 assert.ok(fs.existsSync(pagePath));
 const page = fs.readFileSync(pagePath, "utf8");
@@ -63,6 +69,15 @@ assert.doesNotMatch(page, /<select\b/i);
 assert.match(page, /href="arcanum\/tokens\.css"/);
 assert.doesNotMatch(page, /reportValidity/);
 assert.match(page, /aria-describedby/);
+// The contest strip never takes the pointer and keeps still for players who ask for reduced motion.
+assert.match(page, /id="contest"/);
+assert.match(page, /#contest \{[^}]*pointer-events:none/);
+assert.match(page, /@media \(prefers-reduced-motion: reduce\) \{.*#contest\.open,#contest\.leave/);
+assert.match(page, /addEventListener\("contest"/);
+// The strip sits under the dialog overlay, and the page's idle names the last strip it saw.
+assert.match(page, /#contest \{[^}]*z-index:5;/);
+assert.match(page, /#overlay \{[^}]*z-index:10;/);
+assert.match(page, /send\("idle",\{contest:contestSeen\}\)/);
 const inlineScript = page.match(/<script>([\s\S]*)<\/script>/)?.[1];
 assert.ok(inlineScript);
 new Function(inlineScript);

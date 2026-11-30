@@ -115,6 +115,33 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   `/duel top` and `/duel history [player]` read it in chat, as does the new `ranking` export for other
   resources. `ranking` in `data/hmp-duels.json` sets every value or turns the ranking off; with it off no
   database is imported at runtime, though the pack still requires hmp-mysql through hmp-core.
+- `hmp-duels` wand clashes, a second mode beside the duel on the game's own wand link. `/clash <player>`
+  offers one through a private `hmp-activities` invitation in its own exclusive `duel:clash` activity,
+  so a player is never in a duel and a clash at once; the server checks both players again on
+  acceptance (connected, up, same area and virtual world, 1.5 m to `maxDistance` apart, not resting).
+  `/clash accept <player>` answers one of several offers, the newest without a name; a challenger may
+  make three offers in 30 s and waits 30 s before offering again a player who declined or let it expire.
+  Once the beams meet, each press of the push key moves the clash point toward the opponent. The client
+  sends only the press: the server drops presses faster than `minPushIntervalMs`, moves the clash point
+  itself and reads the winner off it, so no client can name one. The loser loses `loserHealthShare` of
+  their maximum health (a quarter by default) but never the last point, and never more than the latest
+  health known. A clash pushed out with beams that met then stuns both for `stunSeconds` through a server
+  hold and their own client's input hold, while an `hmp-pvp` rule refuses every hit on or by them; a
+  forfeit stuns nobody. Both characters rest `cooldownSeconds` before another clash, kept on the
+  character the clash began with. A player who
+  leaves or falls mid-clash loses it with no further cost. Each player follows the clash on `hmp-ui`'s
+  contest strip: their own name on the left, the clash point as a tug bar, then the push key or the
+  result. Every clash with a winner raises `hmp:duels:clashed`, and the new `clash` export offers clashes
+  for other resources. `clash` in `data/hmp-duels.json` sets every value or turns the mode off. It needs
+  HogwartsMP `1.9` or newer for `WandLink`; an older host keeps the mode off with one warning.
+- `hmp-ui` contest strips: `contest(player, strip)` on the server, `contest(strip)` on the client, show
+  a thin Arcanum bar at the bottom of the screen for a two-sided struggle, the viewer's name always on
+  the left, a tug bar driven by `value` (0-1) between the names, and under it a key hint or the result
+  (`won`, `lost` or `draw`, with an optional detail line). It never takes focus or the pointer, sits
+  under the overlay of a dialog that opens meanwhile, follows
+  each update with a short transition that reduced motion turns off, names its key by the player's
+  keyboard layout through `Key.getLabel`, and closes itself after `timeoutMs` without an update
+  (10 s, or 4 s once there is a result). `contest(player, null)` closes it; `close(player)` leaves it.
 
 ### Changed
 

@@ -6,6 +6,19 @@
   "koHp": 1,
   "cosmeticGear": false,
   "dodge": true,
+  "clash": {
+    "enabled": true,
+    "command": "clash",
+    "maxDistance": 1200,
+    "pushesToWin": 30,
+    "minPushIntervalMs": 75,
+    "connectTimeoutSeconds": 10,
+    "maxSeconds": 120,
+    "loserHealthShare": 0.25,
+    "stunSeconds": 4,
+    "cooldownSeconds": 300,
+    "pushKey": "e"
+  },
   "ranking": {
     "enabled": true,
     "initialRating": 1000,

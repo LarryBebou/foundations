@@ -1,6 +1,7 @@
 import normalizeModule = require("../shared/normalize");
 import type {
     HmpUiAlert,
+    HmpUiContest,
     HmpUiContextMenu,
     HmpUiInputDialog,
     HmpUiInputOptions,
@@ -12,7 +13,7 @@ import type {
     HmpUiServer,
 } from "../types";
 
-const { clean, normalizeNotification, normalizeAlert, normalizeInput, normalizeContext, normalizeProgress, liveField, fieldValue } = normalizeModule;
+const { clean, normalizeNotification, normalizeAlert, normalizeInput, normalizeContext, normalizeProgress, normalizeContest, liveField, fieldValue } = normalizeModule;
 type RequestKind = "alert" | "input" | "context" | "progress";
 const MAX_REQUEST_BYTES = 16 * 1024;
 // The page sends a dragged slider at most every 100 ms; anything faster is not a person.
@@ -162,6 +163,13 @@ function createUiService<P extends HmpUiPlayer>(options: { logger: Logger; now?:
         return request(player, "progress", normalizeProgress(raw));
     }
 
+    // Not a request: nothing waits on it, and the strip closes itself if the updates stop.
+    function contest(player: P, raw: HmpUiContest | null): boolean {
+        playerId(player);
+        player.emit("hmp-ui:contest", JSON.stringify(raw === null ? null : normalizeContest(raw)));
+        return true;
+    }
+
     function onResponse(player: P, raw: unknown): boolean {
         const owner = playerId(player);
         const response = parse(raw);
@@ -239,6 +247,7 @@ function createUiService<P extends HmpUiPlayer>(options: { logger: Logger; now?:
         input,
         context,
         progress,
+        contest,
         close,
         status: () => ({ pending: pending.size, players: byPlayer.size, uptimeMs: now() - startedAt }),
         onResponse,

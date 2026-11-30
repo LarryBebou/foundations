@@ -126,6 +126,34 @@ if (await UI.progress(player, { label: "Brewing Wiggenweld…", duration: 5000, 
 }
 ```
 
+### Contest strip
+
+A contest strip is a thin bar at the bottom of the screen for a two-sided struggle, such as a wand
+clash: the viewer's name on the left, the opponent's on the right, a tug bar between them, and under it
+a key hint or the result. It never takes focus or the pointer, so the game keeps its controls, and it
+sits under the dimmed overlay of any dialog that opens meanwhile. Each
+update moves the bar with a short transition (none for players who ask for reduced motion), and the
+strip closes itself after `timeoutMs` without one, so a resource that stops updating leaves nothing on
+screen. `close(player)` leaves it alone; `contest(player, null)` closes it.
+
+```js
+UI.contest(player, {
+    title: "Wand clash",
+    left: "Poppy Sweeting",   // always the player who sees it
+    right: "Natsai Onai",
+    value: 0.62,              // how far the left side leads, 0-1
+    key: "e",                 // shown by the player's keyboard layout (Key.getLabel)
+    hint: "Press to push",
+});
+UI.contest(player, { left: "Poppy Sweeting", right: "Natsai Onai", value: 1, result: "won" });
+UI.contest(player, null);
+```
+
+`result` (`"won"`, `"lost"` or `"draw"`) shows the outcome in words, with an optional `detail` line,
+and closes the strip after 4 s by default; without a result it closes after 10 s with no update. The
+strip names its key by the player's own layout, so a resource passes the key as `Key.bind` names it,
+never a letter it guessed. `?dev=contest` on the bundled page previews it.
+
 ## Client usage
 
 Client resources receive the same export names and promise shapes through `Imports.get("hmp-ui")`. This is useful for presentation-only flows; authoritative decisions should originate on the server.
@@ -147,6 +175,7 @@ Client resources receive the same export names and promise shapes through `Impor
 - `input(player?, dialog, options?)`
 - `context(player?, menu)`
 - `progress(player?, progress)`
+- `contest(player?, contest | null)`
 - `close(player?, reason?)`
 - `status()`
 

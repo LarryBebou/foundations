@@ -101,12 +101,40 @@
     .progress-track { height:8px; margin-top:var(--arc-space-6); overflow:hidden; border:1px solid var(--arc-line); border-radius:var(--arc-radius-sm); background:var(--arc-surface-track); }
     #progress-fill { height:100%; width:0; background:linear-gradient(90deg,var(--arc-gold-600),var(--arc-gold-500)); transition:width .08s linear; }
     .progress-time { margin-top:var(--arc-space-2); color:var(--arc-text-muted); text-align:right; font-family:var(--arc-font-mono); font-size:var(--arc-text-sm); font-variant-numeric:tabular-nums; }
+    #contest { position:fixed; left:50%; bottom:clamp(96px,12vh,150px); width:min(560px,calc(100vw - 48px)); display:none; padding:var(--arc-space-3) var(--arc-space-5); border:1px solid var(--arc-line-strong); border-radius:var(--arc-radius-md); background:linear-gradient(180deg,rgba(21,18,12,.95),rgba(10,8,5,.95)); box-shadow:var(--arc-shadow-raised); transform:translateX(-50%); z-index:5; pointer-events:none; }
+    #contest.open { display:block; animation:rise var(--arc-duration-slow) var(--arc-ease-out); }
+    #contest.leave { animation:sink var(--arc-duration-exit) var(--arc-ease-in) forwards; }
+    .contest-head { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:baseline; gap:var(--arc-space-3); }
+    .contest-name { min-width:0; overflow:hidden; color:var(--arc-text-data); font-family:var(--arc-font-display); font-size:var(--arc-text-md); font-weight:600; letter-spacing:.06em; white-space:nowrap; text-overflow:ellipsis; transition:color var(--arc-duration-base) var(--arc-ease-out); }
+    .contest-name.right { text-align:right; }
+    #contest[data-lean="left"] .contest-name.left,#contest[data-lean="right"] .contest-name.right,#contest[data-lean="even"] .contest-name { color:var(--arc-text-heading); }
+    .contest-title { color:var(--arc-gold-500); font-family:var(--arc-font-display); font-size:var(--arc-text-xs); letter-spacing:.2em; text-transform:uppercase; white-space:nowrap; }
+    .contest-bar { position:relative; height:10px; margin-top:var(--arc-space-2); border:1px solid var(--arc-line-strong); border-radius:var(--arc-radius-sm); background:var(--arc-surface-track); }
+    .contest-fill { position:absolute; inset:0; border-radius:2px; background:linear-gradient(90deg,var(--arc-gold-600),var(--arc-gold-400)); transform:scaleX(var(--v,.5)); transform-origin:left center; transition:transform var(--arc-duration-slow) var(--arc-ease-out); }
+    .contest-mid { position:absolute; left:50%; top:-4px; bottom:-4px; width:1px; background:var(--arc-gold-700); }
+    .contest-run { position:absolute; inset:0; transform:translateX(calc(var(--v,.5) * 100%)); transition:transform var(--arc-duration-slow) var(--arc-ease-out); }
+    .contest-point { position:absolute; left:-7px; top:50%; width:14px; height:14px; margin-top:-7px; border:1px solid var(--arc-on-gold); background:var(--arc-gold-300); box-shadow:0 0 12px 3px rgba(230,204,148,.4); transform:rotate(45deg); }
+    #contest.pulse .contest-point { animation:nudge 220ms var(--arc-ease-out); }
+    #contest[data-result="won"] .contest-point { background:var(--arc-success); } #contest[data-result="lost"] .contest-point { background:var(--arc-danger); }
+    .contest-foot { min-height:26px; margin-top:var(--arc-space-3); display:flex; align-items:center; justify-content:center; gap:var(--arc-space-2); color:var(--arc-text-body); font-size:var(--arc-text-sm); text-align:center; }
+    .keycap { min-width:26px; height:24px; padding:0 7px; display:inline-grid; place-items:center; border:1px solid var(--arc-gold-600); border-bottom-width:2px; border-radius:var(--arc-radius-sm); background:var(--arc-surface-field); color:var(--arc-text-heading); font-family:var(--arc-font-mono); font-size:var(--arc-text-xs); font-weight:700; }
+    .contest-result { font-family:var(--arc-font-display); font-size:var(--arc-text-lg); font-weight:600; letter-spacing:.12em; text-transform:uppercase; }
+    .contest-result.won { color:var(--arc-success); } .contest-result.lost { color:var(--arc-danger); } .contest-result.draw { color:var(--arc-gold-400); }
+    .contest-detail { color:var(--arc-text-data); }
+    .contest-detail::before { content:"·"; margin-right:var(--arc-space-2); color:var(--arc-gold-600); }
     @keyframes arrive { from{opacity:0;transform:translateX(18px)} to{opacity:1;transform:none} } @keyframes leave{to{opacity:0;transform:translateX(18px)}}
-    @media (prefers-reduced-motion: reduce) { .toast,.toast.leave { animation:none; } .toast.leave { opacity:0; } #progress-fill { transition:none; } }
+    @keyframes rise { from{opacity:0;transform:translate(-50%,10px)} to{opacity:1;transform:translateX(-50%)} } @keyframes sink { to{opacity:0;transform:translate(-50%,10px)} }
+    @keyframes nudge { from{transform:rotate(45deg) scale(1.35)} to{transform:rotate(45deg) scale(1)} }
+    @media (prefers-reduced-motion: reduce) { .toast,.toast.leave { animation:none; } .toast.leave { opacity:0; } #progress-fill { transition:none; } #contest.open,#contest.leave,#contest.pulse .contest-point { animation:none; } .contest-fill,.contest-run,.contest-name { transition:none; } }
   </style>
 </head>
 <body>
   <div id="toasts" role="status" aria-live="polite"></div>
+  <section id="contest" aria-label="Contest">
+    <div class="contest-head"><span class="contest-name left"></span><span class="contest-title"></span><span class="contest-name right"></span></div>
+    <div class="contest-bar" role="meter" aria-valuemin="0" aria-valuemax="100"><div class="contest-fill"></div><span class="contest-mid"></span><div class="contest-run"><span class="contest-point"></span></div></div>
+    <div class="contest-foot" role="status" aria-live="polite"></div>
+  </section>
   <div id="overlay"><section class="panel" id="panel" role="dialog" aria-modal="true"></section></div>
   <script>
     const toasts=document.querySelector("#toasts"),overlay=document.querySelector("#overlay"),panel=document.querySelector("#panel");
@@ -157,8 +185,31 @@
     function renderContext(payload){heading(payload.title,payload.description);const list=node("div","options");for(const option of payload.options||[]){const button=node("button",`option ${option.tone||""} ${option.icon?"has-icon":""}`);button.disabled=option.disabled===true;const body=node("span","option-body");add(body,node("span","title",option.title),option.description?node("span","description",option.description):null);if(option.metadata?.length){const meta=node("span","metadata");for(const item of option.metadata){const part=node("span");add(part,node("b","",`${item.label}: `),document.createTextNode(item.value));meta.appendChild(part)}body.appendChild(meta)}if(option.icon){const image=node("img","option-icon");image.src=option.icon;image.alt="";image.onerror=()=>{image.remove();button.classList.remove("has-icon")};button.appendChild(image)}button.appendChild(body);button.onclick=()=>finish(option.id);list.appendChild(button)}panel.appendChild(list);actions(payload.cancelLabel,null,null,payload.canClose!==false)}
     function renderProgress(payload){heading("Please wait",payload.label);const track=node("div","progress-track"),fill=node("div");fill.id="progress-fill";track.setAttribute("role","progressbar");track.setAttribute("aria-valuemin","0");track.setAttribute("aria-valuemax","100");if(payload.label)track.setAttribute("aria-label",payload.label);track.appendChild(fill);const time=node("div","progress-time");panel.append(track,time);const began=performance.now();const tick=now=>{const elapsed=Math.max(0,now-began),ratio=Math.min(1,elapsed/payload.duration);fill.style.width=`${ratio*100}%`;track.setAttribute("aria-valuenow",String(Math.round(ratio*100)));time.textContent=`${Math.ceil(Math.max(0,payload.duration-elapsed)/1000)}s`;if(ratio>=1)finish(true);else progressFrame=requestAnimationFrame(tick)};progressFrame=requestAnimationFrame(tick);actions(payload.cancelLabel,null,null,payload.canCancel===true)}
     function renderRequest(request){if(!request?.id||current)return;current=request;panel.replaceChildren();overlay.classList.remove("transitioning");overlay.classList.add("open");if(request.type==="alert")renderAlert(request.payload);else if(request.type==="input")renderInput(request.payload);else if(request.type==="context")renderContext(request.payload);else if(request.type==="progress")renderProgress(request.payload)}
-    function notify(payload){const tone=glyph[payload.tone]?payload.tone:"inform",toast=node("article",`toast ${tone}`),body=node("div");add(body,payload.title?node("strong","",payload.title):null,node("p"));const text=body.lastChild;add(text,node("span","sr-only",`${toneName[tone]}: `),document.createTextNode(String(payload.description??"")));add(toast,icon(tone),body);toasts.appendChild(toast);toastCount++;setTimeout(()=>{toast.classList.add("leave");setTimeout(()=>{toast.remove();toastCount--;if(!toastCount)send("idle")},190)},payload.duration||4500)}
-    window.addEventListener("request",event=>renderRequest(event.detail));window.addEventListener("notify",event=>notify(event.detail||{}));window.addEventListener("clear",()=>{if(current){cancelAnimationFrame(progressFrame);current=null}closeSelects();overlay.classList.remove("open","transitioning");panel.replaceChildren()});
+    function notify(payload){const tone=glyph[payload.tone]?payload.tone:"inform",toast=node("article",`toast ${tone}`),body=node("div");add(body,payload.title?node("strong","",payload.title):null,node("p"));const text=body.lastChild;add(text,node("span","sr-only",`${toneName[tone]}: `),document.createTextNode(String(payload.description??"")));add(toast,icon(tone),body);toasts.appendChild(toast);toastCount++;setTimeout(()=>{toast.classList.add("leave");setTimeout(()=>{toast.remove();toastCount--;if(!toastCount&&!contestOpen)send("idle",{contest:contestSeen})},190)},payload.duration||4500)}
+    // The contest strip: the viewer always on the left, the bar following each update, the outcome in words; it closes itself.
+    const strip=document.querySelector("#contest"),stripLeft=strip.querySelector(".contest-name.left"),stripRight=strip.querySelector(".contest-name.right"),stripTitle=strip.querySelector(".contest-title"),stripBar=strip.querySelector(".contest-bar"),stripFoot=strip.querySelector(".contest-foot");
+    const outcome={won:"Victory",lost:"Defeat",draw:"Draw"};
+    let contestOpen=false,contestTimer=0,contestLeave=0,contestValue=null,contestSeen=0;
+    function closeContest(){clearTimeout(contestTimer);contestTimer=0;if(!contestOpen)return;contestOpen=false;contestValue=null;strip.classList.add("leave");contestLeave=setTimeout(()=>{contestLeave=0;strip.classList.remove("open","leave","pulse");if(!toastCount)send("idle",{contest:contestSeen})},160)}
+    function contest(payload){
+      if(payload&&Number.isFinite(Number(payload.version)))contestSeen=Math.max(contestSeen,Number(payload.version));
+      if(!payload||!payload.left||!payload.right){closeContest();return}
+      clearTimeout(contestTimer);clearTimeout(contestLeave);contestLeave=0;strip.classList.remove("leave");
+      const value=Math.max(0,Math.min(1,Number(payload.value)||0)),result=outcome[payload.result]?payload.result:"";
+      stripLeft.textContent=payload.left;stripRight.textContent=payload.right;stripLeft.title=payload.left;stripRight.title=payload.right;stripTitle.textContent=payload.title||"";
+      strip.style.setProperty("--v",String(value));strip.dataset.lean=Math.abs(value-.5)<.02?"even":value>.5?"left":"right";
+      if(result)strip.dataset.result=result;else delete strip.dataset.result;
+      stripBar.setAttribute("aria-valuenow",String(Math.round(value*100)));stripBar.setAttribute("aria-valuetext",`${payload.left} ${Math.round(value*100)}%, ${payload.right} ${100-Math.round(value*100)}%`);
+      // A moving clash point nudges, so a press reads as a press even when the bar barely moves.
+      if(contestOpen&&!result&&contestValue!==null&&value!==contestValue){strip.classList.remove("pulse");void strip.offsetWidth;strip.classList.add("pulse")}
+      contestValue=value;
+      stripFoot.replaceChildren();
+      if(result)add(stripFoot,node("span",`contest-result ${result}`,outcome[result]),payload.detail?node("span","contest-detail",payload.detail):null);
+      else add(stripFoot,payload.keyLabel?node("kbd","keycap",payload.keyLabel):null,payload.hint?node("span","",payload.hint):null);
+      if(!contestOpen){contestOpen=true;strip.classList.remove("pulse");strip.classList.add("open")}
+      contestTimer=setTimeout(closeContest,Number(payload.timeoutMs)||(result?4000:10000));
+    }
+    window.addEventListener("request",event=>renderRequest(event.detail));window.addEventListener("notify",event=>notify(event.detail||{}));window.addEventListener("contest",event=>contest(event.detail||null));window.addEventListener("clear",()=>{if(current){cancelAnimationFrame(progressFrame);current=null}closeSelects();overlay.classList.remove("open","transitioning");panel.replaceChildren()});
     document.addEventListener("click",()=>closeSelects());panel.addEventListener("scroll",()=>closeSelects());
     window.addEventListener("keydown",event=>{if(event.key!=="Escape"||!current)return;if(document.querySelector(".select-wrap.open")){event.preventDefault();closeSelects();return}const p=current.payload||{};const allowed=current.type==="alert"?p.cancel!==false:current.type==="input"?p.allowCancel!==false:current.type==="context"?p.canClose!==false:current.type==="progress"?p.canCancel===true:false;if(allowed){event.preventDefault();finish(current.type==="alert"?"cancel":current.type==="progress"?false:null)}});
     const demo=new URLSearchParams(location.search).get("dev");
@@ -166,6 +217,7 @@
     else if(demo==="input")renderRequest({id:"dev",type:"input",payload:{title:"Register an owl delivery",submitLabel:"Save delivery",cancelLabel:"Cancel",allowCancel:true,fields:[{name:"recipient",label:"Recipient",type:"text",placeholder:"Witch or wizard",required:true,description:"The name shown on the parcel."},{name:"route",label:"Delivery route",type:"select",default:"owlery",options:[{label:"Hogwarts Owlery",value:"owlery"},{label:"Hogsmeade Post",value:"hogsmeade"}]},{name:"count",label:"Number of parcels",type:"number",default:1,min:1,max:12},{name:"weight",label:"Parcel weight",type:"range",default:4,min:0,max:20,step:0.5,unit:"kg"},{name:"urgent",label:"Priority delivery",type:"checkbox",default:true},{name:"notes",label:"Delivery notes",type:"textarea",placeholder:"Optional instructions"}]}});
     else if(demo==="context")renderRequest({id:"dev",type:"context",payload:{title:"Potion station",description:"Choose an action for the selected cauldron.",canClose:true,cancelLabel:"Close",options:[{id:"brew",title:"Brew Wiggenweld",icon:"fw://resources/hmp-inventory/dist/icons/potion.svg",description:"Uses one Horklump Juice and Dittany Leaves.",tone:"success",metadata:[{label:"Time",value:"15 seconds"},{label:"Yield",value:"1 potion"}]},{id:"collect",title:"Collect ingredients",description:"Move finished ingredients to your inventory."},{id:"locked",title:"Advanced recipes",description:"Requires a higher potion skill.",disabled:true,tone:"warning"}]}});
     else if(demo==="progress")renderRequest({id:"dev",type:"progress",payload:{label:"Brewing Wiggenweld…",duration:15000,canCancel:true,cancelLabel:"Stop brewing"}});
+    else if(demo==="contest")contest({left:"Poppy Sweeting",right:"Natsai Onai",value:.62,title:"Wand clash",key:"e",keyLabel:"E",hint:"Press to push",timeoutMs:60000});
     else if(demo==="notify"){notify({title:"Owl Post",description:"A new letter has arrived.",tone:"success",duration:30000});notify({description:"Your inventory is nearly full.",tone:"warning",duration:30000})}
     send("ready");
   </script>

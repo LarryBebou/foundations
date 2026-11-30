@@ -54,6 +54,27 @@ export interface DuelRepository {
     history(characterId: number, limit: number): Promise<HmpDuelMatchRecord[]>;
 }
 
+/** What a wand clash needs of the host's wand link (WandLink, HogwartsMP 1.9 or newer). */
+export interface ClashLink {
+    readonly active: boolean;
+    readonly connected: boolean;
+    /** 0 at the first member's wand, 1 at the second's: it rises while the first member is winning. */
+    readonly ratio: number;
+}
+
+/** How the contest strip shows a clash to one of its players. */
+export interface ClashView {
+    left: string;
+    right: string;
+    /** How far the viewer is winning, 0-1. */
+    value: number;
+    /** Whether the beams have met, so presses count. */
+    connected: boolean;
+    key?: string;
+    result?: "won" | "lost" | "draw";
+    detail?: string;
+}
+
 /** What the ranking made of a finished duel. */
 export interface RecordedDuel {
     match: HmpDuelMatchRecord;

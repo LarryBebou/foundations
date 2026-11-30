@@ -98,6 +98,31 @@ export interface HmpUiProgress {
     timeoutMs?: number;
 }
 
+/**
+ * A two-sided contest strip at the bottom of the screen: a tug-of-war bar between two names. It never
+ * takes focus or input, follows each update with a short transition, and closes itself.
+ */
+export interface HmpUiContest {
+    /** The viewer's own side, always drawn on the left. */
+    left: string;
+    /** The other side, drawn on the right. */
+    right: string;
+    /** How far the left side leads, 0-1: 0.5 is even, 1 has pushed all the way to the right. */
+    value: number;
+    /** A small caption over the bar, such as "Wand clash". */
+    title?: string;
+    /** A key the player presses, named as Key.bind names it; the strip shows the keyboard layout's own label for it. */
+    key?: string;
+    /** The words beside the key, or alone without one. */
+    hint?: string;
+    /** Ends the contest: the strip shows the outcome in words and closes itself after `timeoutMs`. */
+    result?: "won" | "lost" | "draw";
+    /** A line under the result, such as "50 health lost". */
+    detail?: string;
+    /** Closes itself after this long without an update: 10000 by default, 4000 once there is a result. */
+    timeoutMs?: number;
+}
+
 export interface HmpUiPlayer {
     id: number;
     connected?: boolean;
@@ -116,6 +141,8 @@ export interface HmpUiServer<P = HmpUiPlayer> {
     input(player: P, dialog: HmpUiInputDialog, options?: HmpUiInputOptions): Promise<HmpUiInputResult | null>;
     context(player: P, menu: HmpUiContextMenu): Promise<string | null>;
     progress(player: P, progress: HmpUiProgress): Promise<boolean>;
+    /** Shows or updates a player's contest strip; null closes it. `close` leaves it alone. */
+    contest(player: P, contest: HmpUiContest | null): boolean;
     close(player: P, reason?: string): boolean;
     status(): HmpUiStatus;
 }
@@ -126,6 +153,8 @@ export interface HmpUiClient {
     input(dialog: HmpUiInputDialog, options?: HmpUiInputOptions): Promise<HmpUiInputResult | null>;
     context(menu: HmpUiContextMenu): Promise<string | null>;
     progress(progress: HmpUiProgress): Promise<boolean>;
+    /** Shows or updates the contest strip; null closes it. `close` leaves it alone. */
+    contest(contest: HmpUiContest | null): boolean;
     close(reason?: string): boolean;
-    status(): { ready: boolean; queued: number; active: string | null; notificationsVisible: boolean };
+    status(): { ready: boolean; queued: number; active: string | null; notificationsVisible: boolean; contestVisible: boolean };
 }

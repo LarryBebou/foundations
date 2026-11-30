@@ -3,6 +3,7 @@ export interface HmpDuelPlayer {
     nickname: string;
     connected?: boolean;
     virtualWorld?: number;
+    position?: { x: number; y: number; z: number };
     location?(): { areaId: string; regionId: string } | null;
     emit(eventName: string, payload?: unknown): void;
     sendChat?(message: string): void;
@@ -18,6 +19,69 @@ export interface HmpDuels<P = HmpDuelPlayer> {
     cancel(challenger: P): Promise<boolean>;
     forfeit(player: P): Promise<boolean>;
     status(): HmpDuelsStatus;
+}
+
+/** `clash` in data/hmp-duels.json: the wand clash mode. */
+export interface HmpDuelClashConfig {
+    /** Off registers no clash activity and leaves the command to other resources; on by default. */
+    enabled: boolean;
+    /** The chat command, `/clash` by default. */
+    command: string;
+    /** Farthest apart two players may start a clash, in cm (default 1200; the game itself needs at least 150). */
+    maxDistance: number;
+    /** Presses ahead of the opponent, from the middle, that drive the clash point to their wand (default 30). */
+    pushesToWin: number;
+    /** A player's presses closer together than this are dropped (default 75). */
+    minPushIntervalMs: number;
+    /** A clash whose beams have not met by then is called off (default 10). */
+    connectTimeoutSeconds: number;
+    /** A clash still undecided after this is a draw (default 120). */
+    maxSeconds: number;
+    /** The share of the loser's maximum health the clash takes, 0-1 (default 0.25); it never takes the last point. */
+    loserHealthShare: number;
+    /** How long both players stay stunned after a decided clash; 0 turns it off (default 4). */
+    stunSeconds: number;
+    /** How long each character waits after a clash before another (default 300; 0 none). */
+    cooldownSeconds: number;
+    /** The key players press to push, as Key.bind names it (default "e"). */
+    pushKey: string;
+}
+
+/** How a wand clash with a winner ended: pushed out, forfeited, or the loser left or fell. */
+export type HmpDuelClashReason = "push" | "forfeit" | "disconnect" | "died";
+
+/** The payload of the server event `hmp:duels:clashed`, raised once per wand clash that has a winner. */
+export interface HmpDuelClashEvent {
+    /** The clash's activity session id. */
+    reference: string;
+    winnerPlayerId: number;
+    loserPlayerId: number;
+    /** The characters as the clash began; null for a player without one. */
+    winnerCharacterId: number | null;
+    loserCharacterId: number | null;
+    reason: HmpDuelClashReason;
+    /** Health the clash took from the loser; 0 unless it was pushed out or forfeited. */
+    healthLost: number;
+    /** Presses the server counted for each side. */
+    presses: { winner: number; loser: number };
+    /** Milliseconds since the beams met, or null when they never did. */
+    foughtMs: number | null;
+}
+
+export interface HmpDuelClashStatus { state: "ready" | "off" | "stopped"; pending: number; live: number; stunned: number }
+
+/** The `clash` export. */
+export interface HmpDuelClashes<P = HmpDuelPlayer> {
+    /** Refused while the challenger offers too fast, or the target turned down their last offer under 30 s ago. */
+    challenge(challenger: P, target: P): Promise<HmpDuelChallenge>;
+    /** Accepts that challenger's offer (a player or player id), or the newest one when none is named. */
+    accept(target: P, challenger?: P | number): Promise<boolean>;
+    decline(target: P, reason?: string, challenger?: P | number): Promise<boolean>;
+    cancel(challenger: P): Promise<boolean>;
+    forfeit(player: P): Promise<boolean>;
+    /** Seconds before this player's character may clash again; 0 when it may. */
+    cooldown(player: P): number;
+    status(): HmpDuelClashStatus;
 }
 
 /** `ranking` in data/hmp-duels.json. */

@@ -61,5 +61,50 @@ Events.on("hmp-duels:rated", (raw: unknown) => {
 });
 // The server holds it from the countdown until the duel ends, however it ends.
 Events.on("hmp-duels:dodge", (raw: unknown) => { setDodge(parse(raw).enabled !== false); });
-Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-duels") reset(); });
+
+// Wand clash: the beams, clips and sound are the game's own wand link, and the server referees it. This client only
+// sends presses of the push key, which the server rate-limits again, and holds its input while the server stuns it.
+let clashKey: string | null = null;
+let lastPush = 0;
+let pushGapMs = 75;
+let stunned = false;
+let stunTimer: ReturnType<typeof setTimeout> | null = null;
+
+function pushClash(): void {
+    const now = Date.now();
+    if (now - lastPush < pushGapMs) return;
+    lastPush = now;
+    Events.emitServer("hmp-duels:clash:push");
+}
+
+function unbindClash(): void {
+    if (!clashKey) return;
+    try { Key.unbind(clashKey, "down", pushClash); } catch (_) { /* already gone */ }
+    clashKey = null;
+}
+
+function setStunned(on: boolean, seconds = 0): void {
+    if (stunTimer) clearTimeout(stunTimer); stunTimer = null;
+    // The game keeps one flag per resource: give back only the hold this resource took.
+    if (on && !stunned) { try { LocalPlayer.stopPlayerInput(); stunned = true; } catch (_) { /* no pawn; the server hold still pins them */ } }
+    else if (!on && stunned) { try { LocalPlayer.restorePlayerInput(); } catch (_) { /* no pawn */ } stunned = false; }
+    // The server ends the stun; this only covers a message that never arrives.
+    if (on) stunTimer = setTimeout(() => setStunned(false), Math.max(1, seconds) * 1000 + 1000);
+}
+
+Events.on("hmp-duels:clash:start", (raw: unknown) => {
+    const payload = parse(raw);
+    const key = String(payload.key || "e");
+    pushGapMs = Math.max(30, Number(payload.minPushIntervalMs) || 75);
+    unbindClash();
+    try { if (Key.bind(key, "down", pushClash) !== false) clashKey = key; }
+    catch (error) { console.warn(`[hmp-duels] could not bind the clash key '${key}': ${String(error)}`); }
+});
+// hmp-ui's contest strip, driven by the server, shows the names, the clash point, the key and the result.
+Events.on("hmp-duels:clash:end", () => { unbindClash(); });
+Events.on("hmp-duels:clash:stun", (raw: unknown) => {
+    const seconds = Number(parse(raw).seconds) || 0;
+    setStunned(seconds > 0, seconds);
+});
+Events.on("resourceStop", (name?: string) => { if (!name || name === "hmp-duels") { reset(); unbindClash(); setStunned(false); } });
 console.info("[hmp-duels] native duel coordinator ready");

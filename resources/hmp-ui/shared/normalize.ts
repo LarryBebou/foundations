@@ -1,5 +1,6 @@
 import type {
     HmpUiAlert,
+    HmpUiContest,
     HmpUiContextMenu,
     HmpUiContextMetadata,
     HmpUiContextOption,
@@ -218,4 +219,26 @@ function normalizeProgress(raw: HmpUiProgress): HmpUiProgress {
     };
 }
 
-export = { clean, normalizeNotification, normalizeAlert, normalizeInput, normalizeContext, normalizeProgress, liveField, fieldValue };
+const CONTEST_RESULTS = new Set(["won", "lost", "draw"]);
+const KEY_NAME = /^[a-z0-9]{1,16}$/;
+
+function normalizeContest(raw: HmpUiContest): HmpUiContest {
+    if (!raw || typeof raw !== "object") throw new TypeError("contest is required");
+    const left = clean(raw.left, 40), right = clean(raw.right, 40);
+    if (!left || !right) throw new TypeError("contest sides are required");
+    const result = CONTEST_RESULTS.has(String(raw.result)) ? raw.result : undefined;
+    const key = String(raw.key ?? "").trim().toLowerCase();
+    return {
+        left,
+        right,
+        value: finite(raw.value, 0.5, 0, 1),
+        title: clean(raw.title, 40) || undefined,
+        key: KEY_NAME.test(key) ? key : undefined,
+        hint: clean(raw.hint, 64) || undefined,
+        result,
+        detail: clean(raw.detail, 80) || undefined,
+        timeoutMs: Math.trunc(finite(raw.timeoutMs, result ? 4000 : 10000, 1000, 60000)),
+    };
+}
+
+export = { clean, normalizeNotification, normalizeAlert, normalizeInput, normalizeContext, normalizeProgress, normalizeContest, liveField, fieldValue };

@@ -358,6 +358,8 @@ declare global {
         moving?(): HogwartsMpPlayerMoving | null;
         location?(): HogwartsMpPlayerLocation | null;
         setHealthRecovery?(on: boolean): void;
+        /** Sets this player's health on their own client, which reports it back as usual; the game clamps it to their maximum. */
+        setHealth?(amount: number | "max"): void;
         /** Allows or stops this player's own fast travel from their map, for this connection. On by default. */
         setFastTravelEnabled?(on: boolean): void;
         getFastTravelEnabled?(): boolean;
@@ -561,6 +563,8 @@ declare global {
         on(eventName: "resourceStop", listener: (name?: string) => unknown): void;
         on(eventName: "pvpDefeat", listener: (victim: HogwartsMpPlayer, killer: HogwartsMpPlayer, kind: "death" | "kneel") => unknown): void;
         on(eventName: "pvpRulesChanged", listener: (rules: HogwartsMpPvpRules) => unknown): void;
+        /** A wand link ended; `winner` is the player a script ended it in favour of, null for every other reason. */
+        on(eventName: "wandLinkEnded", listener: (link: HogwartsMpWandLink, winner: HogwartsMpPlayer | null, reason: "ended" | "cancelled" | "playerLeft" | "playerDied") => unknown): void;
         /** A server-defined spell's cast, by id; reported by the caster's client and rate-limited to 4 a second. */
         on(eventName: "playerSpellCast", listener: (player: HogwartsMpPlayer, spell: string, cast: HogwartsMpSpellCastInfo) => unknown): void;
         /** Client: a lesson this resource started ended. */
@@ -716,6 +720,36 @@ declare global {
         /** Client: the opponent health meter. */
         showMeter(playerId?: number | "auto" | null): string;
     };
+    /** Starting state for `WandLink.start`. */
+    interface HogwartsMpWandLinkStartOptions {
+        /** Where the clash point starts: 0 at the first player's wand, 1 at the second's. Default 0.5. */
+        ratio?: number;
+        /** Farthest the two may stand apart, in world units. Default 4000 (40 m). */
+        maxDistance?: number;
+    }
+    /** Server: two players' beams locked in the game's own wand link; the script runs the contest through `push` and decides it with `end`. */
+    interface HogwartsMpWandLink {
+        readonly id: number;
+        /** The clash point: 0 at playerA's wand, 1 at playerB's, so it rises while playerA is winning. Clamped to [0, 1]. */
+        ratio: number;
+        /** True until `end()` or a member leaves or dies. */
+        readonly active: boolean;
+        /** True once the beams have met, about 3.7 s after `start()`. */
+        readonly connected: boolean;
+        readonly playerA: HogwartsMpPlayer | null;
+        readonly playerB: HogwartsMpPlayer | null;
+        readonly winner: HogwartsMpPlayer | null;
+        /** Moves the clash point toward that member's opponent; the new ratio, or null when inactive or not a member. */
+        push(player: HogwartsMpPlayer, amount: number): number | null;
+        /** With a winner the beam surges into the loser; omitted or null cancels. False when already ended or the winner is no member. Raises wandLinkEnded. */
+        end(winner?: HogwartsMpPlayer | null): boolean;
+    }
+    /** Server: the game's wand link (HogwartsMP 1.9 or newer; absent before). */
+    const WandLink: {
+        /** Throws when they cannot link: not connected, dead, mounted, already linked, in different worlds, or not 1.5 m to maxDistance apart. */
+        start(a: HogwartsMpPlayer, b: HogwartsMpPlayer, options?: HogwartsMpWandLinkStartOptions): HogwartsMpWandLink;
+        of(player: HogwartsMpPlayer): HogwartsMpWandLink | null;
+    };
     const InventoryCatalog: HogwartsMpInventoryCatalog;
     interface HogwartsMpPortraitCaptureOptions {
         subjectId?: number;
@@ -806,6 +840,8 @@ declare global {
         bind(key: string, handler: (key: string, state: "down" | "up") => void): boolean;
         unbind(key: string, state?: "down" | "up" | "both", handler?: (key: string, state: "down" | "up") => void): boolean;
         isDown(key: string): boolean;
+        /** The current keyboard layout's label for a physical key, as `bind` names it (uppercase text or a name such as Enter). Throws for an unknown key. */
+        getLabel(key: string): string;
     };
     const Hud: {
         showPrompt(key: string, label: string, x: number, y: number, z: number): void;

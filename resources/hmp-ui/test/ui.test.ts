@@ -349,3 +349,67 @@ test("client notifications remain unfocused and hide after the page reports idle
     handlers.get("idle")?.();
     assert.strictEqual(hidden, 1);
 });
+
+test("contest strips are normalized, server-sent and closed with null", () => {
+    const { normalizeContest } = normalizeModule;
+    assert.deepStrictEqual(normalizeContest({ left: " Poppy ", right: "Natsai", value: 3, key: "E", hint: "Press to push" }), {
+        left: "Poppy", right: "Natsai", value: 1, title: undefined, key: "e", hint: "Press to push", result: undefined, detail: undefined, timeoutMs: 10000,
+    });
+    // A result closes sooner by default, and a key that is no key name is dropped rather than shown.
+    const ended = normalizeContest({ left: "A", right: "B", value: Number.NaN, result: "lost", detail: "50 health lost", key: "<b>" });
+    assert.deepStrictEqual([ended.value, ended.result, ended.timeoutMs, ended.key], [0.5, "lost", 4000, undefined]);
+    assert.strictEqual(normalizeContest({ left: "A", right: "B", value: 0.5, result: "maybe" as never }).result, undefined);
+    assert.throws(() => normalizeContest({ left: "", right: "B", value: 0.5 }), /sides/);
+    const sent: Array<{ name: string; payload: unknown }> = [];
+    const player: HmpUiPlayer = { id: 3, emit: (name, payload) => sent.push({ name, payload }) };
+    const ui = createUiService<HmpUiPlayer>({ logger });
+    assert.strictEqual(ui.contest(player, { left: "A", right: "B", value: 0.25, title: "Wand clash" }), true);
+    assert.strictEqual(sent[0].name, "hmp-ui:contest");
+    assert.strictEqual(parse(sent[0].payload).value, 0.25);
+    ui.contest(player, null);
+    assert.strictEqual(sent[1].payload, "null");
+    // Nothing waits on a strip: it is no pending request.
+    assert.strictEqual(ui.status().pending, 0);
+});
+
+test("client contest strips stay unfocused, name keys by layout and outlive dialogs", () => {
+    const handlers = new Map<string, (payload?: unknown) => unknown>();
+    const page: Array<{ name: string; payload: unknown }> = [];
+    let focused = 0, hidden = 0, shown = 0;
+    const web = {
+        createView: () => 4, destroyView: () => true,
+        showView: () => { shown++; return true; }, hideView: () => { hidden++; return true; }, focusView: () => { focused++; return true; },
+        emit: (_view: number, name: string, payload?: unknown) => { page.push({ name, payload }); return true; },
+        on: (_view: number, name: string, listener: (payload?: unknown) => unknown) => handlers.set(name, listener),
+    };
+    const ui = createUiClient({ web, events: { emitServer: () => true }, keyLabel: (key) => `[${key}]` });
+    // One sent before the page is ready waits for it.
+    assert.strictEqual(ui.receiveContest(JSON.stringify({ left: "A", right: "B", value: 0.7, key: "e", hint: "Press to push" })), true);
+    assert.strictEqual(page.length, 0);
+    handlers.get("ready")?.();
+    assert.deepStrictEqual(page.at(-1), { name: "contest", payload: { left: "A", right: "B", value: 0.7, title: undefined, key: "e", keyLabel: "[e]", hint: "Press to push", result: undefined, detail: undefined, timeoutMs: 10000, version: 1 } });
+    assert.strictEqual(focused, 0);
+    assert.strictEqual(ui.status().contestVisible, true);
+    // Closing dialogs leaves the strip on screen.
+    ui.close("dialog answered");
+    assert.strictEqual(hidden, 0);
+    assert.notStrictEqual(page.at(-1)?.name, "contest");
+    // A malformed strip is refused; null closes it, and the page's idle hides the view.
+    assert.strictEqual(ui.receiveContest({ left: "", right: "B" }), false);
+    assert.strictEqual(ui.receiveContest("null"), true);
+    assert.deepStrictEqual(page.at(-1), { name: "contest", payload: null });
+    // An idle the page sent before it saw the newest strip leaves that strip, and the view, alone.
+    ui.receiveContest({ left: "A", right: "B", value: 0.4 });
+    handlers.get("idle")?.(JSON.stringify({ contest: 1 }));
+    assert.strictEqual(ui.status().contestVisible, true);
+    assert.strictEqual(hidden, 0);
+    handlers.get("idle")?.(JSON.stringify({ contest: 2 }));
+    assert.strictEqual(ui.status().contestVisible, false);
+    assert.strictEqual(hidden, 1);
+    // A client resource can show one too; a layout table that throws falls back to the key's own name.
+    const local = createUiClient({ web, events: { emitServer: () => true }, keyLabel: () => { throw new Error("unknown key"); } });
+    local.contest({ left: "A", right: "B", value: 0.5, key: "f" });
+    handlers.get("ready")?.();
+    assert.strictEqual((page.at(-1)?.payload as { keyLabel?: string }).keyLabel, "F");
+    assert.ok(shown >= 2);
+});
