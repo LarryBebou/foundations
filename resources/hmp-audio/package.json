@@ -24,7 +24,8 @@
       "dist/client.js"
     ],
     "files": [
-      "dist/client.js"
+      "dist/client.js",
+      "dist/voice.html"
     ],
     "exports": ["sounds", "catalog", "banks", "dialogue", "status"],
     "resourceDependencies": [

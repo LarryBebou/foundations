@@ -3,7 +3,7 @@ import normalizeModule = require("../shared/normalize");
 import dialogueModule = require("./dialogue");
 import type { HmpLibServer } from "../../hmp-lib/types";
 import type { HmpAudioPlayer } from "../types";
-import type { AudioConfig } from "./internal";
+import type { AudioConfig, VoiceVolumeConfig } from "./internal";
 
 const { aliases: defaultAliases } = defaultsModule;
 const { aliases: normalizeAliases } = normalizeModule;
@@ -13,6 +13,23 @@ function finite(value: unknown, label: string, minimum: number, maximum: number)
     const result = Number(value);
     if (!Number.isFinite(result) || result < minimum || result > maximum) throw new RangeError(`${label} must be between ${minimum} and ${maximum}`);
     return result;
+}
+
+// Key names as Key.bind takes them: letters, digits, f1-f12, numpad, arrows and the named keys.
+const KEY_NAME = /^(?:[a-z0-9]|f(?:[1-9]|1[0-2])|num(?:pad)?[0-9]|up|down|left|right|space|enter|return|escape|esc|tab|backspace|capslock|insert|delete|home|end|pageup|pagedown|mouse[1-5])$/;
+
+function keyName(value: unknown, label: string): string {
+    const key = String(value ?? "").trim().toLowerCase();
+    if (!KEY_NAME.test(key)) throw new TypeError(`${label} must be a key name such as "pageup", "f9" or "num8"`);
+    return key;
+}
+
+function normalizeVoiceVolume(value: unknown): VoiceVolumeConfig {
+    const source = value && typeof value === "object" ? value as Partial<VoiceVolumeConfig> : {};
+    const upKey = keyName(source.upKey ?? "pageup", "hmp-audio voiceVolume.upKey");
+    const downKey = keyName(source.downKey ?? "pagedown", "hmp-audio voiceVolume.downKey");
+    if (upKey === downKey) throw new TypeError("hmp-audio voiceVolume.upKey and downKey must be different keys");
+    return { upKey, downKey, step: Math.trunc(finite(source.step ?? 10, "hmp-audio voiceVolume.step", 1, 100)) };
 }
 
 function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): AudioConfig {
@@ -25,6 +42,7 @@ function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.P
         enableCommands: true,
         command: "audio",
         dialogue: {},
+        voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10 },
     };
     const loaded = Hmp.config.load<AudioConfig & Record<string, unknown>>(env.HMP_AUDIO_CONFIG || "data/hmp-audio.json", {
         cwd: options.cwd || process.cwd(),
@@ -40,6 +58,7 @@ function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.P
         enableCommands: env.HMP_AUDIO_COMMANDS === undefined ? loaded.enableCommands !== false : Hmp.config.env.boolean(env.HMP_AUDIO_COMMANDS, true),
         command,
         dialogue: normalizeDialogue(loaded.dialogue ?? {}, "hmp-audio dialogue"),
+        voiceVolume: normalizeVoiceVolume(loaded.voiceVolume),
     };
 }
 

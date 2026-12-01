@@ -1,6 +1,7 @@
 import configModule = require("./config");
 import serviceModule = require("./service");
 import type { HmpLibServer } from "../../hmp-lib/types";
+import type { HmpCore } from "../../hmp-core/types";
 import type { HmpAudioPlayer } from "../types";
 import type { NativeServerAudio } from "./internal";
 
@@ -29,7 +30,64 @@ audio = createAudioService({ native: Audio, config, events: Events, onCatalogCha
 for (const name of ["sounds", "catalog", "banks", "dialogue", "status"] as const) Exports.register(name, audio[name]);
 if (Object.keys(config.dialogue).length && !audio.dialogue.current()) logger.warn("dialogue needs a HogwartsMP host with Audio.setDialoguePolicy; this host ignores it");
 
-Events.onClient("hmp-audio:ready", syncCatalog);
+// Voice chat volume (Alt + wheel on the client). The game keeps none, so it is stored per account in
+// hmp-core metadata. hmp-core starts after hmp-audio, so it is looked up when a player needs it.
+const VOICE_VOLUME_KEY = "hmp-audio.voiceVolume";
+
+function core(): HmpCore<HmpAudioPlayer> | null {
+    try { return Imports.get<HmpCore<HmpAudioPlayer>>("hmp-core"); } catch { return null; }
+}
+
+function accountIdOf(api: HmpCore<HmpAudioPlayer>, player: HmpAudioPlayer): number | null {
+    try {
+        const account = api.accounts.getByPlayer(player);
+        return account && Number.isSafeInteger(account.id) ? account.id : null;
+    } catch {
+        return null;
+    }
+}
+
+async function sendVoiceVolume(player: HmpAudioPlayer): Promise<void> {
+    const api = core();
+    const accountId = api ? accountIdOf(api, player) : null;
+    if (!api || accountId === null || typeof player?.emit !== "function") return;
+    const volume = await api.metadata.getAccount<number>(accountId, VOICE_VOLUME_KEY);
+    if (typeof volume === "number") player.emit("hmp-audio:voice-volume", JSON.stringify({ volume }));
+}
+
+Events.onClient("hmp-audio:voice-volume", (player: HmpAudioPlayer, raw: unknown) => {
+    let volume = Number.NaN;
+    try { volume = Number(JSON.parse(String(raw)).volume); } catch {}
+    const api = core();
+    const accountId = api ? accountIdOf(api, player) : null;
+    if (!api || accountId === null || !(volume >= 0 && volume <= 4)) return;
+    api.metadata.setAccount(accountId, VOICE_VOLUME_KEY, Math.round(volume * 10) / 10)
+        .catch((error: unknown) => logger.warn(`Could not save a voice volume: ${error instanceof Error ? error.message : String(error)}`));
+});
+// The keys go out on every step of a join: a client script's ready signal can arrive before the player can
+// be sent anything, and the keys only bind once the client has them.
+function sendVoiceKeys(player: HmpAudioPlayer): void {
+    if (typeof player?.emit !== "function") return;
+    player.emit("hmp-audio:voice-keys", JSON.stringify(config.voiceVolume));
+    logger.debug(`Sent the voice volume keys to ${player.nickname || `#${player.id}`}`);
+}
+
+Events.on("hmp:character:loaded", (payload: { session?: { player?: HmpAudioPlayer } } | undefined) => {
+    const player = payload?.session?.player;
+    if (!player) return;
+    sendVoiceKeys(player);
+    sendVoiceVolume(player).catch(() => {});
+});
+Events.on("loadingFinished", (player: HmpAudioPlayer) => {
+    sendVoiceKeys(player);
+    sendVoiceVolume(player).catch(() => {});
+});
+
+Events.onClient("hmp-audio:ready", (player: HmpAudioPlayer) => {
+    syncCatalog(player);
+    sendVoiceKeys(player);
+    sendVoiceVolume(player).catch(() => {});
+});
 Events.on("playerConnect", syncCatalog);
 Events.on("playerDisconnect", (player: HmpAudioPlayer) => audio.sounds.release({ resource: "hmp-audio", id: `command-${player.id}` }));
 Events.on("resourceStop", (name?: string) => {

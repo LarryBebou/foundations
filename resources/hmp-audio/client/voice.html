@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Voice volume</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; pointer-events: none; }
+    body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; color: #F2F2F5; }
+    .panel {
+      position: fixed; top: 1rem; left: 1rem; display: flex; align-items: center; gap: .6rem;
+      padding: .45rem .7rem; min-width: 9.5rem;
+      background: rgba(18, 19, 24, .6); border: 1px solid rgba(255, 255, 255, .08); border-radius: 8px;
+      backdrop-filter: blur(6px);
+      animation: show .12s ease-out;
+    }
+    @keyframes show { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+    .label { font-size: .62rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: rgba(242, 242, 245, .6); }
+    .track { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+    .fill { height: 100%; width: 25%; background: #FFFFFF; transition: width .08s linear; }
+    .value { min-width: 2.6rem; text-align: right; font-size: .8rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <span class="label" id="label">Voices</span>
+    <div class="track"><div class="fill" id="fill"></div></div>
+    <span class="value" id="value">100 %</span>
+  </div>
+  <script>
+    // Display only: the panel never takes focus, so the player keeps moving and no cursor shows.
+    if (/^fr\b/i.test(navigator.language || "")) document.getElementById("label").textContent = "Voix";
+
+    window.addEventListener("voice:show", (event) => {
+      const detail = event.detail || {};
+      const max = Number(detail.max) || 4;
+      const volume = Math.max(0, Math.min(max, Number(detail.volume) || 0));
+      document.getElementById("value").textContent = `${Math.round(volume * 100)} %`;
+      document.getElementById("fill").style.width = `${(volume / max) * 100}%`;
+    });
+
+    if (typeof window.callEvent === "function") window.callEvent("voice:ready", null);
+  </script>
+</body>
+</html>

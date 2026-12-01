@@ -151,6 +151,20 @@ dropped when its resource stops; a further `set` by the same owner merges into i
 mode throws. It needs HogwartsMP `1.11` or newer for `Audio.setDialoguePolicy`; on an older host a
 configured `dialogue` logs a warning, `current()` is `null`, `set` returns `false`, and every line plays.
 
+## Voice chat volume
+
+Voice chat plays outside the game's sound engine, so the game's volume settings never reach it. Two keys
+turn the voices up and down by `voiceVolume.step` percent (10 by default), from 0 to 400 %
+(`Voice.setVolume`, 1 is normal): **Page Up** and **Page Down** unless the config names others. Each press
+shows a small panel at the top left with the volume in percent for a moment. The panel never takes focus,
+so the player keeps moving and no cursor shows.
+
+![The voice volume panel at the top left of the screen, at 20 %](docs/voice-volume.png)
+
+The server keeps the choice per account in hmp-core metadata (`hmp-audio.voiceVolume`) and sends it back
+when the player's client starts and when their character loads. Without hmp-core the volume lasts until the
+game closes.
+
 ## Configuration and closed-test command
 
 Copy `examples/config/data/hmp-audio.json` to the server's `data` directory. Supported fields are:
@@ -160,7 +174,9 @@ Copy `examples/config/data/hmp-audio.json` to the server's `data` directory. Sup
 - `maxActivePerOwner` — guard against an owner leaking handles;
 - `oneShotHandleMs` — how long a one-shot remains stoppable and visible to diagnostics;
 - `enableCommands` and `command` — enable the self-scoped `/audio` test command;
-- `dialogue` — the game's own spoken lines, by who says them (see above).
+- `dialogue` — the game's own spoken lines, by who says them (see above);
+- `voiceVolume` — `upKey` and `downKey`, the key names `Key.bind` takes that turn voice chat up and down (`"pageup"` and `"pagedown"` by default), and `step`, the percent per press
+  from 1 to 100 (10 by default). Pick keys the game leaves free: a binding does not take the key from the game.
 
 `/audio list`, `/audio play <event> [range]`, `/audio local <event>`, `/audio stop <handle>`, and
 `/audio status` only inspect or play sounds for the caller. The resource deliberately does not ship a

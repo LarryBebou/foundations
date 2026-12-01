@@ -26,6 +26,14 @@ export interface AudioConfig {
     enableCommands: boolean;
     command: string;
     dialogue: Partial<HmpAudioDialoguePolicy>;
+    voiceVolume: VoiceVolumeConfig;
+}
+
+/** The keys each player turns voice chat up and down with, and the step in percent. */
+export interface VoiceVolumeConfig {
+    upKey: string;
+    downKey: string;
+    step: number;
 }
 
 export interface AudioEvents {

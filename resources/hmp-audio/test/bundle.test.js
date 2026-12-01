@@ -96,4 +96,52 @@ assert.ok(localHandle);
 clientHandlers.get("resourceStop")("smoke");
 assert.strictEqual(clientExports.get("sounds").get(localHandle), null);
 clientHandlers.get("resourceStop")("hmp-audio");
+
+// Voice volume: the server's two keys turn the voices up and down by its step; a panel shows the
+// percentage for a moment without taking focus, then hides and saves.
+const views = new Map();
+const volumes = [];
+const bindings = new Map();
+const timers = [];
+let nextView = 0;
+global.Voice = { setVolume: (volume) => volumes.push(volume) };
+global.Key = {
+    bind: (key, state, handler) => { if (key === "badkey") throw new Error("unknown key"); bindings.set(key, handler); return true; },
+    unbind: (key) => bindings.delete(key),
+};
+global.Web = {
+    createView: (url, options) => { const id = ++nextView; views.set(id, { url, options, handlers: new Map(), emitted: [] }); return id; },
+    destroyView: (id) => views.delete(id),
+    on: (id, name, handler) => views.get(id).handlers.set(name, handler),
+    emit: (id, name, payload) => { views.get(id).emitted.push({ name, payload }); return true; },
+};
+global.setTimeout = (handler) => { timers.push(handler); return timers.length; };
+global.clearTimeout = (id) => { timers[id - 1] = null; };
+clientEmits.length = 0;
+delete require.cache[path.resolve(__dirname, "..", "dist", "client.js")];
+require(path.resolve(__dirname, "..", "dist", "client.js"));
+clientHandlers.get("hmp-audio:voice-volume")(JSON.stringify({ volume: 1.5 }));
+assert.deepStrictEqual(volumes, [1.5], "the saved volume is applied when the server sends it");
+clientHandlers.get("hmp-audio:voice-keys")(JSON.stringify({ upKey: "pageup", downKey: "pagedown", step: 10 }));
+assert.deepStrictEqual([...bindings.keys()], ["pageup", "pagedown"], "the server's two keys are bound");
+bindings.get("pageup")();
+assert.strictEqual(views.size, 1, "a press shows the panel");
+const [viewId, view] = [...views.entries()][0];
+assert.match(view.url, /hmp-audio\/dist\/voice\.html$/);
+assert.strictEqual(view.options.focus, false, "the panel never takes focus: the player keeps moving and no cursor shows");
+view.handlers.get("voice:ready")();
+bindings.get("pageup")();
+bindings.get("pagedown")();
+assert.deepStrictEqual(volumes, [1.5, 1.6, 1.7, 1.6], "each press moves the voices by 10 %");
+assert.deepStrictEqual(view.emitted.at(-1), { name: "voice:show", payload: { volume: 1.6, max: 4 } });
+assert.strictEqual(views.size, 1, "presses in a row keep one panel");
+timers.filter(Boolean).at(-1)();
+assert.strictEqual(views.has(viewId), false, "the panel hides a moment after the last press");
+assert.deepStrictEqual(clientEmits.at(-1), { name: "hmp-audio:voice-volume", payload: JSON.stringify({ volume: 1.6 }) });
+clientHandlers.get("hmp-audio:voice-keys")(JSON.stringify({ upKey: "num8", downKey: "num2", step: 25 }));
+assert.deepStrictEqual([...bindings.keys()], ["num8", "num2"], "new keys replace the old ones");
+bindings.get("num2")();
+assert.strictEqual(volumes.at(-1), 1.35, "the step comes from the config");
+clientHandlers.get("hmp-audio:voice-keys")(JSON.stringify({ upKey: "badkey", downKey: "f9", step: 10 }));
+assert.deepStrictEqual([...bindings.keys()], ["f9"], "a key the host does not know is skipped, the other still works");
 console.log("hmp-audio bundle contract passed");

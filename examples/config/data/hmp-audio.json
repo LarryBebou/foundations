@@ -5,6 +5,11 @@
   "enableCommands": true,
   "command": "audio",
   "dialogue": {},
+  "voiceVolume": {
+    "upKey": "pageup",
+    "downKey": "pagedown",
+    "step": 10
+  },
   "aliases": {
     "thunder": "Amb3D_Storm_ThunderClaps_Play",
     "explosion": "cabbage_explosion",
