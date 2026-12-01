@@ -7,6 +7,16 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
 
 ### Added
 
+- `hmp-audio` lets each player turn voice chat up and down. Voice chat plays outside the game's sound
+  engine, so the game's volume settings never reach it: two keys, `voiceVolume.upKey` and `downKey` in
+  `data/hmp-audio.json` (Page Up and Page Down by default), move `Voice.setVolume` by `voiceVolume.step`
+  percent (10 by default), from 0 to 400 %. Each press shows a small panel at the top left with the
+  percentage for a moment; it never takes focus, so the player keeps moving and no cursor shows. The
+  server keeps the volume per account in hmp-core metadata (`hmp-audio.voiceVolume`) and sends the keys
+  and the volume when the client is ready, when its loading screen ends and when a character loads. A key
+  the host does not know is skipped with a warning, the other still works; a host without `Voice`, `Web`
+  or `Key` leaves it off.
+
 - `hmp-admin` stops the game's ambience. `/silence` (or **Stop ambience** in the environment menu)
   stops every sound playing at that moment for the players in the admin's room, matched on map, region
   and virtual world, and `/silence server` for every connected player: the ambience and music loops
