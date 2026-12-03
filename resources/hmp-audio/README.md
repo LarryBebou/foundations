@@ -155,15 +155,19 @@ configured `dialogue` logs a warning, `current()` is `null`, `set` returns `fals
 
 Voice chat plays outside the game's sound engine, so the game's volume settings never reach it. Two keys
 turn the voices up and down by `voiceVolume.step` percent (10 by default), from 0 to 400 %
-(`Voice.setVolume`, 1 is normal): **Page Up** and **Page Down** unless the config names others. Each press
-shows a small panel at the top left with the volume in percent for a moment. The panel never takes focus,
-so the player keeps moving and no cursor shows.
+(`Voice.setVolume`, 1 is normal): **Page Up** and **Page Down** unless the config names others. Presses start
+from the gain the host holds (`Voice.getVolume()`), so a gain another resource set is kept. Each press shows
+a small panel at the top left with the volume in percent and `voiceVolume.label` for a moment. The panel
+never takes focus, so the player keeps moving and no cursor shows.
 
 ![The voice volume panel at the top left of the screen, at 20 %](docs/voice-volume.png)
 
-The server keeps the choice per account in hmp-core metadata (`hmp-audio.voiceVolume`) and sends it back
-when the player's client starts and when their character loads. Without hmp-core the volume lasts until the
-game closes.
+The server keeps the choice per account in hmp-core metadata (`hmp-audio.voiceVolume`), rounded to two
+decimals as the client keeps it. It reads an account's volume once and keeps it, and writes an account at
+most once every 5 seconds: an unchanged value is dropped, and changes in the meantime wait, keeping the last.
+The keys and the volume go out when the client is ready, when its loading screen ends and when a character
+loads; the client binds the keys once and skips them when they come again unchanged. Without hmp-core the
+volume lasts until the game closes.
 
 ## Configuration and closed-test command
 
@@ -175,8 +179,10 @@ Copy `examples/config/data/hmp-audio.json` to the server's `data` directory. Sup
 - `oneShotHandleMs` — how long a one-shot remains stoppable and visible to diagnostics;
 - `enableCommands` and `command` — enable the self-scoped `/audio` test command;
 - `dialogue` — the game's own spoken lines, by who says them (see above);
-- `voiceVolume` — `upKey` and `downKey`, the key names `Key.bind` takes that turn voice chat up and down (`"pageup"` and `"pagedown"` by default), and `step`, the percent per press
-  from 1 to 100 (10 by default). Pick keys the game leaves free: a binding does not take the key from the game.
+- `voiceVolume` — `upKey` and `downKey`, the key names `Key.bind` takes that turn voice chat up and down
+  (`"pageup"` and `"pagedown"` by default), `step`, the percent per press from 1 to 100 (10 by default), and
+  `label`, the panel's label (`"Voices"` by default, up to 24 characters). Pick keys the game leaves free:
+  a binding does not take the key from the game.
 
 `/audio list`, `/audio play <event> [range]`, `/audio local <event>`, `/audio stop <handle>`, and
 `/audio status` only inspect or play sounds for the caller. The resource deliberately does not ship a

@@ -28,10 +28,9 @@
   </div>
   <script>
     // Display only: the panel never takes focus, so the player keeps moving and no cursor shows.
-    if (/^fr\b/i.test(navigator.language || "")) document.getElementById("label").textContent = "Voix";
-
     window.addEventListener("voice:show", (event) => {
       const detail = event.detail || {};
+      if (typeof detail.label === "string" && detail.label) document.getElementById("label").textContent = detail.label;
       const max = Number(detail.max) || 4;
       const volume = Math.max(0, Math.min(max, Number(detail.volume) || 0));
       document.getElementById("value").textContent = `${Math.round(volume * 100)} %`;

@@ -38,11 +38,9 @@ Events.on("hmp-audio:voice-volume", (payload: unknown) => {
 Events.on("hmp-audio:voice-keys", (payload: unknown) => {
     const keys = readJson(payload);
     if (!voiceVolume) return;
-    if (voiceVolume.configure({ upKey: String(keys.upKey || ""), downKey: String(keys.downKey || ""), step: Number(keys.step) })) {
-        logger.info(`Voice volume on ${keys.upKey} (up) and ${keys.downKey} (down), ${keys.step} % a press`);
-    } else {
-        logger.warn("Rejected malformed voice volume keys");
-    }
+    const result = voiceVolume.configure({ upKey: String(keys.upKey || ""), downKey: String(keys.downKey || ""), step: Number(keys.step), label: String(keys.label || "") });
+    if (result === "bound") logger.info(`Voice volume on ${keys.upKey} (up) and ${keys.downKey} (down), ${keys.step} % a press`);
+    else if (result === null) logger.warn("Rejected malformed voice volume keys");
 });
 
 for (const name of ["sounds", "catalog", "banks", "status"] as const) Exports.register(name, audio[name]);

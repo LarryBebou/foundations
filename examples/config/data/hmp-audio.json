@@ -8,7 +8,8 @@
   "voiceVolume": {
     "upKey": "pageup",
     "downKey": "pagedown",
-    "step": 10
+    "step": 10,
+    "label": "Voices"
   },
   "aliases": {
     "thunder": "Amb3D_Storm_ThunderClaps_Play",

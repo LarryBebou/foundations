@@ -29,11 +29,12 @@ export interface AudioConfig {
     voiceVolume: VoiceVolumeConfig;
 }
 
-/** The keys each player turns voice chat up and down with, and the step in percent. */
+/** The keys each player turns voice chat up and down with, the step in percent and the panel's label. */
 export interface VoiceVolumeConfig {
     upKey: string;
     downKey: string;
     step: number;
+    label: string;
 }
 
 export interface AudioEvents {

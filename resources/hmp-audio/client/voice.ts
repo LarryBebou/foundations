@@ -5,13 +5,17 @@
 // the voices up or down by voiceVolume.step percent. A small panel shows the percentage at the top left for
 // a moment, without taking focus: the player keeps moving and no cursor shows. The server keeps the choice
 // for the player's account.
+import sharedVoice = require("../shared/voice");
 
-export const VOICE_VOLUME_MAX = 4;
+const { roundVoiceVolume, VOICE_VOLUME_MAX } = sharedVoice;
+
+export { VOICE_VOLUME_MAX };
 export const VOICE_PANEL_URL = "fw://resources/hmp-audio/dist/voice.html";
 const PANEL_MS = 1500;
 
 export interface NativeVoice {
     setVolume(volume: number): unknown;
+    getVolume?(): number;
 }
 
 export interface VoiceWeb {
@@ -42,17 +46,13 @@ export interface VoiceVolumeKeys {
     downKey: string;
     /** Percent per press. */
     step: number;
-}
-
-export function clampVoiceVolume(value: unknown): number | null {
-    const volume = Number(value);
-    if (!Number.isFinite(volume)) return null;
-    return Math.round(Math.max(0, Math.min(VOICE_VOLUME_MAX, volume)) * 100) / 100;
+    /** The panel's label. */
+    label?: string;
 }
 
 /** One press up (positive) or down (negative) moves the volume by `step` percent. */
 export function stepVoiceVolume(current: number, direction: number, step: number): number {
-    return clampVoiceVolume(current + Math.sign(direction) * (step / 100)) ?? current;
+    return roundVoiceVolume(current + Math.sign(direction) * (step / 100)) ?? current;
 }
 
 export function createVoiceVolume(options: VoiceVolumeOptions) {
@@ -65,16 +65,29 @@ export function createVoiceVolume(options: VoiceVolumeOptions) {
     const up = () => press(1);
     const down = () => press(-1);
 
+    // The gain the host holds now: another resource may have changed it, so presses start from there.
+    function readVolume(): void {
+        try {
+            const current = roundVoiceVolume(options.voice?.getVolume?.());
+            if (current !== null) volume = current;
+        } catch {}
+    }
+
     function apply(value: unknown): boolean {
-        const next = clampVoiceVolume(value);
+        const next = roundVoiceVolume(value);
         if (next === null || !options.voice) return false;
+        try {
+            options.voice.setVolume(next);
+        } catch {
+            readVolume();
+            return false;
+        }
         volume = next;
-        try { options.voice.setVolume(volume); } catch { return false; }
         return true;
     }
 
     function show(): void {
-        if (view !== -1 && ready) options.web.emit(view, "voice:show", { volume, max: VOICE_VOLUME_MAX });
+        if (view !== -1 && ready) options.web.emit(view, "voice:show", { volume, max: VOICE_VOLUME_MAX, label: bound?.label || "Voices" });
     }
 
     function hide(): void {
@@ -89,7 +102,9 @@ export function createVoiceVolume(options: VoiceVolumeOptions) {
     }
 
     function press(direction: number): void {
-        if (!bound || !apply(stepVoiceVolume(volume, direction, bound.step))) return;
+        if (!bound) return;
+        readVolume();
+        if (!apply(stepVoiceVolume(volume, direction, bound.step))) return;
         options.debug?.(`Voice volume ${Math.round(volume * 100)} %`);
         changed = true;
         if (view === -1) {
@@ -112,12 +127,17 @@ export function createVoiceVolume(options: VoiceVolumeOptions) {
         bound = null;
     }
 
-    /** Binds the server's keys; a key the host does not know is warned about and left unbound. */
-    function configure(keys: VoiceVolumeKeys): boolean {
-        unbind();
+    /**
+     * Binds the server's keys; a key the host does not know is warned about and left unbound. The server
+     * sends the keys on every step of a join, so keys already bound are kept as they are.
+     */
+    function configure(keys: VoiceVolumeKeys): "bound" | "kept" | null {
         const step = Number(keys?.step);
-        if (!keys || typeof keys.upKey !== "string" || typeof keys.downKey !== "string" || !(step >= 1 && step <= 100)) return false;
-        bound = { upKey: keys.upKey, downKey: keys.downKey, step };
+        if (!keys || !keys.upKey || !keys.downKey || typeof keys.upKey !== "string" || typeof keys.downKey !== "string" || !(step >= 1 && step <= 100)) return null;
+        const label = typeof keys.label === "string" && keys.label ? keys.label : "Voices";
+        if (bound && bound.upKey === keys.upKey && bound.downKey === keys.downKey && bound.step === step && bound.label === label) return "kept";
+        unbind();
+        bound = { upKey: keys.upKey, downKey: keys.downKey, step, label };
         for (const [key, handler] of [[bound.upKey, up], [bound.downKey, down]] as const) {
             try {
                 options.keys.bind(key, "down", handler);
@@ -125,7 +145,7 @@ export function createVoiceVolume(options: VoiceVolumeOptions) {
                 options.warn?.(`Could not bind the voice volume key '${key}': ${error instanceof Error ? error.message : String(error)}`);
             }
         }
-        return true;
+        return "bound";
     }
 
     function stop(): void {
@@ -133,6 +153,8 @@ export function createVoiceVolume(options: VoiceVolumeOptions) {
         if (hideTimer !== null) options.cancel(hideTimer);
         hide();
     }
+
+    readVolume();
 
     return {
         apply,

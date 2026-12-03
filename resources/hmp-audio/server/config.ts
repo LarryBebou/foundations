@@ -29,7 +29,8 @@ function normalizeVoiceVolume(value: unknown): VoiceVolumeConfig {
     const upKey = keyName(source.upKey ?? "pageup", "hmp-audio voiceVolume.upKey");
     const downKey = keyName(source.downKey ?? "pagedown", "hmp-audio voiceVolume.downKey");
     if (upKey === downKey) throw new TypeError("hmp-audio voiceVolume.upKey and downKey must be different keys");
-    return { upKey, downKey, step: Math.trunc(finite(source.step ?? 10, "hmp-audio voiceVolume.step", 1, 100)) };
+    const label = String(source.label ?? "Voices").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 24) || "Voices";
+    return { upKey, downKey, step: Math.trunc(finite(source.step ?? 10, "hmp-audio voiceVolume.step", 1, 100)), label };
 }
 
 function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): AudioConfig {
@@ -42,7 +43,7 @@ function loadConfig(Hmp: HmpLibServer<HmpAudioPlayer>, options: { env?: NodeJS.P
         enableCommands: true,
         command: "audio",
         dialogue: {},
-        voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10 },
+        voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" },
     };
     const loaded = Hmp.config.load<AudioConfig & Record<string, unknown>>(env.HMP_AUDIO_CONFIG || "data/hmp-audio.json", {
         cwd: options.cwd || process.cwd(),

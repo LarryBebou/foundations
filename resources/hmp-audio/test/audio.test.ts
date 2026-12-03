@@ -2,11 +2,15 @@ import assert = require("node:assert");
 import serverModule = require("../server/service");
 import clientModule = require("../client/service");
 import dialogueModule = require("../server/dialogue");
+import voiceStoreModule = require("../server/voice");
+import sharedVoiceModule = require("../shared/voice");
 import type { HmpAudioDialoguePolicy, HmpAudioPlayer } from "../types";
 
 const { createAudioService } = serverModule;
 const { normalizeDialogue } = dialogueModule;
 const { createAudioClient } = clientModule;
+const { createVoiceVolumeStore } = voiceStoreModule;
+const { roundVoiceVolume } = sharedVoiceModule;
 
 function run(): void {
     const calls: Array<{ name: string; args: unknown[] }> = [];
@@ -34,7 +38,7 @@ function run(): void {
             enableCommands: false,
             command: "audio",
             dialogue: {},
-            voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10 },
+            voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" },
         },
         events: { emit: (name, payload) => emitted.push({ name, payload }) },
         now: () => 1000,
@@ -138,7 +142,7 @@ function run(): void {
             get dialoguePolicy() { return { ...host }; },
             setDialoguePolicy: (patch: Partial<HmpAudioDialoguePolicy>) => { writes.push(patch); Object.assign(host, patch); return true; },
         },
-        config: { aliases: { click: "UI_Menu_Select" }, defaultRange: 1, maxActivePerOwner: 1, oneShotHandleMs: 1000, enableCommands: false, command: "audio", dialogue: { floo: false }, voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10 } },
+        config: { aliases: { click: "UI_Menu_Select" }, defaultRange: 1, maxActivePerOwner: 1, oneShotHandleMs: 1000, enableCommands: false, command: "audio", dialogue: { floo: false }, voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" } },
     });
     assert.deepStrictEqual(writes.splice(0), [{ floo: false }], "the configured speakers are applied at start");
     host.player = "nonverbal"; // another resource's own call
@@ -160,5 +164,58 @@ function run(): void {
     assert.strictEqual(host.player, "nonverbal");
 }
 
+async function voiceVolumes(): Promise<void> {
+    assert.strictEqual(roundVoiceVolume(1.354), 1.35, "the volume keeps two decimals on both sides");
+    assert.strictEqual(roundVoiceVolume(9), 4);
+    assert.strictEqual(roundVoiceVolume(-1), 0);
+    assert.strictEqual(roundVoiceVolume("x"), null);
+    assert.strictEqual(roundVoiceVolume(null), null);
+
+    let now = 0;
+    const reads: number[] = [];
+    const writes: Array<[number, number]> = [];
+    const timers: Array<{ at: number; run: () => void }> = [];
+    const saved = new Map<number, unknown>([[7, 1.35]]);
+    const store = createVoiceVolumeStore({
+        store: () => ({
+            get: async (accountId) => { reads.push(accountId); return saved.get(accountId); },
+            set: async (accountId, volume) => { writes.push([accountId, volume]); saved.set(accountId, volume); },
+        }),
+        now: () => now,
+        after: (run, ms) => { timers.push({ at: now + ms, run }); },
+        minIntervalMs: 5_000,
+        warn: () => {},
+    });
+    const tick = (ms: number) => {
+        now += ms;
+        for (const timer of timers.splice(0)) {
+            if (timer.at <= now) timer.run();
+            else timers.push(timer);
+        }
+    };
+
+    assert.strictEqual(await store.read(7), 1.35, "a step of 25 comes back as it was left");
+    assert.strictEqual(await store.read(7), 1.35);
+    assert.deepStrictEqual(reads, [7], "an account is read once and kept");
+    assert.strictEqual(store.save(7, 1.35), true);
+    assert.deepStrictEqual(writes, [], "an unchanged volume is never written");
+    assert.strictEqual(store.save(7, "loud"), false, "a value that is not a volume is refused");
+    store.save(7, 2);
+    assert.deepStrictEqual(writes, [[7, 2]], "a change is written at once");
+    for (let index = 0; index < 50; index++) store.save(7, 1 + (index % 3) / 10);
+    store.save(7, 0.5);
+    assert.deepStrictEqual(writes, [[7, 2]], "a flood of changes waits");
+    assert.strictEqual(await store.read(7), 0.5, "the waiting value is what a reconnect gets back");
+    tick(4_999);
+    assert.deepStrictEqual(writes, [[7, 2]]);
+    tick(1);
+    assert.deepStrictEqual(writes, [[7, 2], [7, 0.5]], "only the last value of the wait is written, once");
+    store.save(8, 3);
+    assert.deepStrictEqual(writes.at(-1), [8, 3], "each account has its own wait");
+}
+
 run();
-console.log("hmp-audio tests passed");
+voiceVolumes().then(() => console.log("hmp-audio tests passed"), (error) => {
+    console.error(error);
+    process.exit(1);
+});
