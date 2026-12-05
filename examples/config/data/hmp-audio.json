@@ -6,6 +6,7 @@
   "command": "audio",
   "dialogue": {},
   "voiceVolume": {
+    "enabled": true,
     "upKey": "pageup",
     "downKey": "pagedown",
     "step": 10,

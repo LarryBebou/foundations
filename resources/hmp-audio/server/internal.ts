@@ -31,6 +31,8 @@ export interface AudioConfig {
 
 /** The keys each player turns voice chat up and down with, the step in percent and the panel's label. */
 export interface VoiceVolumeConfig {
+    /** false sends no keys, so no client binds them, and saves no volume. */
+    enabled: boolean;
     upKey: string;
     downKey: string;
     step: number;

@@ -38,7 +38,7 @@ function run(): void {
             enableCommands: false,
             command: "audio",
             dialogue: {},
-            voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" },
+            voiceVolume: { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" },
         },
         events: { emit: (name, payload) => emitted.push({ name, payload }) },
         now: () => 1000,
@@ -142,7 +142,7 @@ function run(): void {
             get dialoguePolicy() { return { ...host }; },
             setDialoguePolicy: (patch: Partial<HmpAudioDialoguePolicy>) => { writes.push(patch); Object.assign(host, patch); return true; },
         },
-        config: { aliases: { click: "UI_Menu_Select" }, defaultRange: 1, maxActivePerOwner: 1, oneShotHandleMs: 1000, enableCommands: false, command: "audio", dialogue: { floo: false }, voiceVolume: { upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" } },
+        config: { aliases: { click: "UI_Menu_Select" }, defaultRange: 1, maxActivePerOwner: 1, oneShotHandleMs: 1000, enableCommands: false, command: "audio", dialogue: { floo: false }, voiceVolume: { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" } },
     });
     assert.deepStrictEqual(writes.splice(0), [{ floo: false }], "the configured speakers are applied at start");
     host.player = "nonverbal"; // another resource's own call
@@ -212,6 +212,16 @@ async function voiceVolumes(): Promise<void> {
     assert.deepStrictEqual(writes, [[7, 2], [7, 0.5]], "only the last value of the wait is written, once");
     store.save(8, 3);
     assert.deepStrictEqual(writes.at(-1), [8, 3], "each account has its own wait");
+
+    // A resource stop writes what is still waiting, and the timer that follows writes nothing more.
+    store.save(7, 1.2);
+    store.save(8, 2.5);
+    const before = writes.length;
+    assert.strictEqual(store.flush(), 2, "both waiting volumes are written on stop");
+    assert.deepStrictEqual(writes.slice(before), [[7, 1.2], [8, 2.5]]);
+    tick(10_000);
+    assert.strictEqual(writes.length, before + 2, "the timers that fire afterwards find nothing left");
+    assert.strictEqual(store.flush(), 0);
 }
 
 run();

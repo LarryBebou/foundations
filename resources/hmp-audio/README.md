@@ -165,9 +165,11 @@ never takes focus, so the player keeps moving and no cursor shows.
 The server keeps the choice per account in hmp-core metadata (`hmp-audio.voiceVolume`), rounded to two
 decimals as the client keeps it. It reads an account's volume once and keeps it, and writes an account at
 most once every 5 seconds: an unchanged value is dropped, and changes in the meantime wait, keeping the last.
-The keys and the volume go out when the client is ready, when its loading screen ends and when a character
-loads; the client binds the keys once and skips them when they come again unchanged. Without hmp-core the
-volume lasts until the game closes.
+A change still waiting when hmp-audio stops is written then. The keys and the volume go out when the client
+is ready, when its loading screen ends and when a character loads; the client binds the keys once and skips
+them when they come again unchanged. Without hmp-core the volume lasts until the game closes.
+`"voiceVolume": { "enabled": false }` turns the feature off: no keys are sent, so no client binds them, and
+no volume is read or saved.
 
 ## Configuration and closed-test command
 
@@ -179,7 +181,8 @@ Copy `examples/config/data/hmp-audio.json` to the server's `data` directory. Sup
 - `oneShotHandleMs` — how long a one-shot remains stoppable and visible to diagnostics;
 - `enableCommands` and `command` — enable the self-scoped `/audio` test command;
 - `dialogue` — the game's own spoken lines, by who says them (see above);
-- `voiceVolume` — `upKey` and `downKey`, the key names `Key.bind` takes that turn voice chat up and down
+- `voiceVolume` — `enabled` (`true` by default; `false` binds no keys for anyone), `upKey` and `downKey`,
+  the key names `Key.bind` takes that turn voice chat up and down
   (`"pageup"` and `"pagedown"` by default), `step`, the percent per press from 1 to 100 (10 by default), and
   `label`, the panel's label (`"Voices"` by default, up to 24 characters). Pick keys the game leaves free:
   a binding does not take the key from the game.

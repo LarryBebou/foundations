@@ -72,6 +72,7 @@ async function sendVoiceVolume(player: HmpAudioPlayer): Promise<void> {
 }
 
 Events.onClient("hmp-audio:voice-volume", (player: HmpAudioPlayer, raw: unknown) => {
+    if (!config.voiceVolume.enabled) return;
     let volume: unknown = null;
     try { volume = JSON.parse(String(raw)).volume; } catch {}
     const accountId = accountIdOf(player);
@@ -80,9 +81,9 @@ Events.onClient("hmp-audio:voice-volume", (player: HmpAudioPlayer, raw: unknown)
 
 // The keys and the volume go out on every step of a join: a client script's ready signal can arrive before
 // the player can be sent anything. The client skips keys it already has, and the volume is read from the
-// metadata once per account and kept.
+// metadata once per account and kept. With voiceVolume.enabled false nothing goes out, so no key is bound.
 function sendVoice(player: HmpAudioPlayer): void {
-    if (typeof player?.emit !== "function") return;
+    if (!config.voiceVolume.enabled || typeof player?.emit !== "function") return;
     player.emit("hmp-audio:voice-keys", JSON.stringify(config.voiceVolume));
     sendVoiceVolume(player).catch((error: unknown) => logger.warn(`Could not read a voice volume: ${error instanceof Error ? error.message : String(error)}`));
 }
@@ -99,8 +100,11 @@ Events.onClient("hmp-audio:ready", (player: HmpAudioPlayer) => {
 Events.on("playerConnect", syncCatalog);
 Events.on("playerDisconnect", (player: HmpAudioPlayer) => audio.sounds.release({ resource: "hmp-audio", id: `command-${player.id}` }));
 Events.on("resourceStop", (name?: string) => {
-    if (!name || name === "hmp-audio") audio.stop();
-    else audio.cleanup(name);
+    if (!name || name === "hmp-audio") {
+        audio.stop();
+        // A volume still waiting out its save interval is written now rather than lost.
+        voiceVolumes.flush();
+    } else audio.cleanup(name);
 });
 
 if (config.enableCommands) {

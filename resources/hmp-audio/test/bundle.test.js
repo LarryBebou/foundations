@@ -67,6 +67,24 @@ assert.strictEqual(host.floo, true, "a stopped resource's hold is dropped");
 serverHandlers.get("resourceStop")("hmp-audio");
 assert.strictEqual(host.world, true, "stopping hmp-audio restores the host's own");
 
+// voiceVolume: the keys go out when the client is ready; with enabled false nothing goes out and nothing is saved.
+const sent = [];
+const voicePlayer = { id: 2, nickname: "Voice", emit: (name, payload) => sent.push([name, payload]) };
+configured = {};
+delete require.cache[serverBundle];
+require(serverBundle);
+serverHandlers.get("client:hmp-audio:ready")(voicePlayer);
+assert.deepStrictEqual(JSON.parse(sent.find(([name]) => name === "hmp-audio:voice-keys")[1]), { enabled: true, upKey: "pageup", downKey: "pagedown", step: 10, label: "Voices" });
+configured = { voiceVolume: { enabled: false } };
+delete require.cache[serverBundle];
+require(serverBundle);
+sent.length = 0;
+serverHandlers.get("client:hmp-audio:ready")(voicePlayer);
+serverHandlers.get("loadingFinished")(voicePlayer);
+assert.deepStrictEqual(sent.filter(([name]) => name.startsWith("hmp-audio:voice")), [], "a server that turns the feature off binds no key for anyone");
+assert.doesNotThrow(() => serverHandlers.get("client:hmp-audio:voice-volume")(voicePlayer, JSON.stringify({ volume: 2 })), "a volume sent anyway is ignored");
+configured = {};
+
 const clientExports = new Map();
 const clientHandlers = new Map();
 const clientEmits = [];

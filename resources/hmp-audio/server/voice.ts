@@ -78,5 +78,12 @@ export function createVoiceVolumeStore(options: VoiceVolumeStoreOptions) {
         return true;
     }
 
-    return { read, save };
+    /** Writes every volume still waiting out its interval, as the resource stops; a later timer finds nothing. */
+    function flushAll(): number {
+        const waiting = [...pending.keys()];
+        for (const accountId of waiting) flush(accountId);
+        return waiting.length;
+    }
+
+    return { read, save, flush: flushAll };
 }

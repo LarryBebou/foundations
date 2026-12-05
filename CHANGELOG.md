@@ -14,9 +14,10 @@ pre-`1.0.0` policy documented in [COMPATIBILITY.md](COMPATIBILITY.md#version-pol
   shows a small panel at the top left with the percentage and `voiceVolume.label` for a moment; it never
   takes focus, so the player keeps moving and no cursor shows. The server keeps the volume per account in
   hmp-core metadata (`hmp-audio.voiceVolume`), rounded to two decimals as the client keeps it, reads it
-  once per account, and writes an account at most once every 5 seconds, dropping unchanged values. The
-  keys and the volume go out when the client is ready, when its loading screen ends and when a character
-  loads; the client binds the keys once. A key the host does not know is skipped with a warning, the other
+  once per account, and writes an account at most once every 5 seconds, dropping unchanged values; a
+  change still waiting is written when hmp-audio stops. The keys and the volume go out when the client is
+  ready, when its loading screen ends and when a character loads; the client binds the keys once.
+  `voiceVolume.enabled: false` turns the feature off for the whole server: no keys are sent or bound. A key the host does not know is skipped with a warning, the other
   still works; a host without `Voice`, `Web` or `Key` leaves it off.
 
 - `hmp-admin` stops the game's ambience. `/silence` (or **Stop ambience** in the environment menu)
